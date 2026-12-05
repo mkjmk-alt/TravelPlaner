@@ -150,7 +150,7 @@ test('rejects an invalid supplied session instead of creating anonymously', asyn
   }
 });
 
-test('patches only trip_data for the exact shared id', async () => {
+test('patches trip data and its server timestamp for the exact shared id', async () => {
   const originalFetch = globalThis.fetch;
   let captured;
   globalThis.fetch = async (input, options = {}) => {
@@ -164,10 +164,38 @@ test('patches only trip_data for the exact shared id', async () => {
     });
     assert.equal(response.status, 200);
     assert.equal(captured.url.searchParams.get('id'), `eq.${tripId}`);
-    assert.deepEqual(JSON.parse(captured.options.body), { trip_data: tripData });
+    const body = JSON.parse(captured.options.body);
+    assert.deepEqual(body.trip_data, tripData);
+    assert.ok(Number.isFinite(Date.parse(body.updated_at)));
+    assert.deepEqual(Object.keys(body).sort(), ['trip_data', 'updated_at']);
+    assert.equal(captured.url.searchParams.get('or'), '(trip_data->>shareMode.is.null,trip_data->>shareMode.neq.readOnly)');
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('rejects a concurrent shared edit with an atomic timestamp match', async () => {
+  const originalFetch = globalThis.fetch;
+  const expected = '2026-12-05T10:32:00.123456+00:00';
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(String(input));
+    assert.equal(options.method, 'PATCH');
+    assert.equal(url.searchParams.get('updated_at'), 'eq.' + expected);
+    assert.match(url.searchParams.get('or'), /readOnly/);
+    assert.ok(Date.parse(JSON.parse(options.body).updated_at) > Date.parse(expected));
+    return jsonResponse([]);
+  };
+  try {
+    const request = makeRequest('PATCH', { id: tripId, body: { trip_data: tripData, expected_updated_at: expected } });
+    assert.equal((await onRequestPatch({ request, env })).status, 409);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('an update cannot turn a collaborative trip into a read-only snapshot', async () => {
+  const request = makeRequest('PATCH', { id: tripId, body: { trip_data: { ...tripData, shareMode: 'readOnly' } } });
+  assert.equal((await onRequestPatch({ request, env })).status, 403);
 });
 
 test('rejects malformed and oversized request bodies', async () => {

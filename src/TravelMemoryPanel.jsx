@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, ChevronRight, Edit2, FileText, MapPin, PlusCircle, Trash2, X } from 'lucide-react';
+import { localAlbumPhotos, saveLocalPhoto, removeLocalMedia } from './portableMedia';
 import TripManagementPanel from './TripManagementPanel';
 import {
   createJournalEntry,
@@ -18,6 +19,7 @@ const formatJournalDate = (date) => date ? dateFormatter.format(new Date(`${date
 
 export default function TravelMemoryPanel({
   trip,
+  account,
   readOnly = false,
   savedPlaces = [],
   onUpdateTrip,
@@ -29,10 +31,11 @@ export default function TravelMemoryPanel({
   const malformedJournal = trip?.journalEntries != null && !Array.isArray(trip.journalEntries);
   const rows = Array.isArray(trip?.journalEntries) ? trip.journalEntries : EMPTY_JOURNAL;
   const canEdit = !readOnly && !malformedJournal && typeof onUpdateTrip === 'function';
+  const [photos, setPhotos] = useState(new Map());
   const journalEntries = useMemo(() => sortJournalEntriesForTimeline(rows.flatMap((row, sourceIndex) => {
     const entry = normalizeJournalEntry(row);
-    return entry ? [{ ...entry, sourceIndex, dateKey: getJournalDateKey(entry.date) }] : [];
-  })), [rows]);
+    return entry ? [{ ...entry, imageDataUrl: photos.get(entry.id)?.url || entry.imageDataUrl, sourceIndex, dateKey: getJournalDateKey(entry.date) }] : [];
+  })), [rows, photos]);
   const itineraryPlaceOptions = useMemo(() => {
     const options = new Map(getItineraryPlaceOptions(trip).map(place => [place.key, place]));
     for (const { place } of journalEntries) {
@@ -46,6 +49,18 @@ export default function TravelMemoryPanel({
   const [journalError, setJournalError] = useState('');
   const [readingPhoto, setReadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadingPhotos, setLoadingPhotos] = useState(true);
+  useEffect(() => {
+    if (readOnly) return;
+    let active = true;
+    localAlbumPhotos(account, trip.id).then(records => {
+      if (active) {
+        setPhotos(new Map(records.map(row => [row.owner, row])));
+        setLoadingPhotos(false);
+      }
+    }).catch(() => { if (active) setJournalError('이 기기의 앨범 사진을 읽지 못했어요.'); });
+    return () => { active = false; };
+  }, [account, trip.id, readOnly]);
   const imageReader = useRef(null);
   const journalForm = useRef(null);
 
@@ -101,7 +116,7 @@ export default function TravelMemoryPanel({
       setJournalError('사진은 2.5MB 이하만 추가할 수 있습니다.');
       return;
     }
-    if (!file.type.startsWith('image/')) {
+    if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.type)) {
       setJournalError('이미지 파일을 선택해주세요.');
       return;
     }
@@ -125,10 +140,11 @@ export default function TravelMemoryPanel({
     reader.readAsDataURL(file);
   };
 
-  const persistJournal = async (nextRows, onSaved, errorMessage) => {
+  const persistJournal = async (nextRows, onSaved, errorMessage, changePhoto) => {
     setSaving(true);
     setJournalError('');
     try {
+      if (changePhoto) await changePhoto();
       await onUpdateTrip({ journalEntries: nextRows });
       onSaved?.();
     } catch {
@@ -157,17 +173,17 @@ export default function TravelMemoryPanel({
       date,
       title,
       body,
-      imageDataUrl,
       place: itineraryPlaceOptions.find(place => place.key === placeKey)
     });
     let nextRows = [nextEntry, ...rows];
     if (editing) {
       const edited = {
         ...original,
+        id: original.id ?? nextEntry.id,
         ...(date !== String(original.date || '') ? { date: nextEntry.date } : {}),
         title: nextEntry.title,
         body: nextEntry.body,
-        imageDataUrl: nextEntry.imageDataUrl,
+        imageDataUrl: imageDataUrl === original.imageDataUrl ? imageDataUrl : '',
         updatedAt: Math.max(nextEntry.updatedAt, (Number(original.updatedAt) || 0) + 1)
       };
       if (placeKey !== editing.placeKey) {
@@ -180,7 +196,17 @@ export default function TravelMemoryPanel({
     void persistJournal(nextRows, () => {
       if (dateFilter !== null) setDateFilter(getJournalDateKey(date));
       closeEditor();
-    }, '기록을 저장하지 못했습니다. 다시 시도해주세요.');
+    }, '기록을 저장하지 못했습니다. 다시 시도해주세요.', async () => {
+      const owner = editing ? nextRows[editing.index].id : nextEntry.id;
+      const previous = photos.get(owner);
+      if (imageDataUrl && imageDataUrl !== previous?.url && imageDataUrl !== original?.imageDataUrl) {
+        const record = await saveLocalPhoto(account, trip.id, owner, imageDataUrl);
+        setPhotos(current => new Map(current).set(owner, record));
+      } else if (previous && !imageDataUrl) {
+        await removeLocalMedia(previous);
+        setPhotos(current => { const next = new Map(current); next.delete(owner); return next; });
+      }
+    });
   };
 
   const deleteJournalEntry = (sourceIndex) => {
@@ -282,7 +308,7 @@ export default function TravelMemoryPanel({
                 <div className="travel-memory-photo-row">
                   <label className="travel-memory-photo-picker">
                     <Camera size={15} aria-hidden="true" /> {journalDraft.imageDataUrl ? '사진 변경' : '사진 추가'}
-                    <input type="file" accept="image/*" onChange={handleImageChange} />
+                    <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={handleImageChange} />
                   </label>
                   {journalDraft.imageDataUrl && (
                     <div className="travel-memory-photo-preview">
@@ -322,7 +348,7 @@ export default function TravelMemoryPanel({
                       : <span>날짜 미정</span>}
                     {canEdit && (
                       <div>
-                        <button type="button" disabled={editorOpen || saving} onClick={() => showEditor(entry)} aria-label="여행 기록 수정"><Edit2 size={13} /></button>
+                        <button type="button" disabled={editorOpen || saving || loadingPhotos} onClick={() => showEditor(entry)} aria-label="여행 기록 수정"><Edit2 size={13} /></button>
                         <button type="button" disabled={editorOpen || saving} onClick={() => deleteJournalEntry(entry.sourceIndex)} aria-label="여행 기록 삭제"><Trash2 size={13} /></button>
                       </div>
                     )}

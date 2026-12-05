@@ -20,14 +20,14 @@ export const getRoutePoint = point => {
 
 const parseDay = day => Number.parseInt(String(day).replace(/[^0-9]/g, ''), 10) || 0;
 
-export const buildItineraryRouteGroups = ({ itinerary = [], activeDay, showFullRoute = false }) => {
+export const buildItineraryRouteGroups = ({ itinerary = [], activeDay, showFullRoute = false, getPoint = getRoutePoint }) => {
   if (!showFullRoute && (activeDay === 'reserve' || !parseDay(activeDay))) return [];
   const days = itinerary.map((plan, index) => ({
     id: `day-${plan.day}-${index}`,
     kind: 'day',
     day: parseDay(plan.day) || index + 1,
     colorIndex: index,
-    points: (plan.items || []).map(getRoutePoint).filter(Boolean)
+    points: (plan.items || []).map(getPoint).filter(Boolean)
   })).filter(group => group.points.length > 0);
   if (!showFullRoute) return days.filter(group => group.day === parseDay(activeDay));
   return days.flatMap((group, index) => index === 0 ? [group] : [{
@@ -54,6 +54,9 @@ const routeError = code => Object.assign(new Error(code), { code });
 const getRouteErrorKind = error => {
   const code = String(error?.code || '').toUpperCase();
   const message = `${code} ${error?.message || ''}`.toUpperCase();
+  if (code === 'ACCOUNT_LIMIT') return 'account-limit';
+  if (code === 'SERVICE_LIMIT') return 'service-limit';
+  if (code === 'LOGIN_REQUIRED') return 'login';
   if (code === '5' || /ZERO_RESULTS|NOT_FOUND|NO_ROUTE|INVALID_ARGUMENT/.test(message)) return 'no-route';
   if (code === '8' || /RESOURCE_EXHAUSTED|OVER_QUERY_LIMIT|QUOTA|RATE_LIMIT/.test(message)) return 'quota';
   if (code === '7' || /PERMISSION|REQUEST_DENIED|API_NOT|BILLING|API_KEY|FORBIDDEN/.test(message)) return 'permission';
@@ -64,7 +67,7 @@ const getRouteErrorKind = error => {
 // trip backups. In-flight deduplication also covers rapid view/day switching.
 export const createRoadRouteResolver = ({ computeRoutes, cacheLimit = 128 }) => {
   const cache = new Map();
-  return (origin, destination, travelMode) => {
+  return (origin, destination, travelMode, token) => {
     const request = {
       origin: getRoutePoint(origin),
       destination: getRoutePoint(destination),
@@ -79,7 +82,7 @@ export const createRoadRouteResolver = ({ computeRoutes, cacheLimit = 128 }) => 
       cache.set(key, cached);
       return cached;
     }
-    const pending = Promise.resolve().then(() => computeRoutes(request)).then(response => {
+    const pending = Promise.resolve().then(() => computeRoutes(request, token)).then(response => {
       const route = response?.routes?.[0];
       const path = (route?.path || []).map(getRoutePoint).filter(Boolean);
       if (path.length < 2) throw routeError('NO_ROUTE');
@@ -94,21 +97,33 @@ export const createRoadRouteResolver = ({ computeRoutes, cacheLimit = 128 }) => 
   };
 };
 
-let googleResolverPromise;
+export function createAccountRoadRouteResolver(accountID, fetcher = fetch) {
+  const resolve = createRoadRouteResolver({
+    computeRoutes: async ({ origin, destination, travelMode }, token) => {
+      const response = await fetcher('/api/road-routes', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ origin, destination, travelMode })
+      });
+      const result = await response.json();
+      if (!response.ok) throw routeError(result?.code || 'UNAVAILABLE');
+      return { routes: [result] };
+    }
+  });
+  return (origin, destination, travelMode, session) => {
+    if (!accountID || session?.user?.id !== accountID || !session.access_token) {
+      return Promise.reject(routeError('LOGIN_REQUIRED'));
+    }
+    return resolve(origin, destination, travelMode, session.access_token);
+  };
+}
 
-export const getGoogleRoadRouteResolver = maps => {
-  if (!googleResolverPromise) {
-    googleResolverPromise = Promise.resolve().then(async () => {
-      const { Route } = await maps.importLibrary('routes');
-      if (!Route?.computeRoutes) throw routeError('UNAVAILABLE');
-      return createRoadRouteResolver({ computeRoutes: request => Route.computeRoutes(request) });
-    }).catch(error => {
-      googleResolverPromise = undefined;
-      throw error;
-    });
-  }
-  return googleResolverPromise;
-};
+export function getDisplayedRoutes(groups, mode, roadSegments) {
+  if (mode !== 'road') return groups.filter(group => group.points.length > 1).map(group => ({ ...group, path: group.points }));
+  const roads = new Map(roadSegments.map(segment => [segment.id, segment]));
+  return getRouteTasks(groups).map(({ id, group, origin, destination }) =>
+    roads.get(id) || { ...group, id, path: [origin, destination] });
+}
 
 export const resolveRoadRouteGroups = async ({ groups, resolveRoute, travelMode = 'DRIVING', signal }) => {
   const tasks = getRouteTasks(groups);

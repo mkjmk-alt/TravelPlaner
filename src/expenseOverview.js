@@ -1,3 +1,7 @@
+import { normalizeSettlementParticipants } from './expenseSettlement.js';
+
+export const EXPENSE_PAYMENT_LABELS = { cash: '현금', card: '카드', transfer: '계좌이체', unassigned: '미지정' };
+
 export const EXPENSE_CATEGORIES = [
   { value: 'food', label: '식비', emoji: '🍽️' },
   { value: 'cafe', label: '카페·간식', emoji: '☕' },
@@ -150,6 +154,7 @@ export function summarizeTripExpenses(trip) {
 
   const byDay = {};
   const byCategory = {};
+  const byPayment = {};
   let totalKRW = 0;
   let recordedCount = 0;
   let excludedCount = 0;
@@ -158,18 +163,29 @@ export function summarizeTripExpenses(trip) {
     const day = getExpenseDay(expense);
     dayCount = Math.max(dayCount, day);
     const amountKRW = getRecordedExpenseKRW(expense);
+    const category = expenseCategory(expense?.category).value;
+    const payment = Object.hasOwn(EXPENSE_PAYMENT_LABELS, expense?.paymentMethod) ? expense.paymentMethod : 'unassigned';
     if (amountKRW === null) {
+      byDay[day] ??= null;
+      byCategory[category] ??= null;
+      byPayment[payment] ??= null;
       excludedCount += 1;
       continue;
     }
-    const category = expenseCategory(expense?.category).value;
     byDay[day] = (byDay[day] ?? 0) + amountKRW;
     byCategory[category] = (byCategory[category] ?? 0) + amountKRW;
+    byPayment[payment] = (byPayment[payment] ?? 0) + amountKRW;
     totalKRW += amountKRW;
     recordedCount += 1;
   }
-  const averageDailyKRW = dayCount > 0 ? Math.round((totalKRW - (byDay[0] ?? 0)) / dayCount) : null;
-  return { totalKRW, averageDailyKRW, dayCount, recordedCount, excludedCount, byDay, byCategory };
+  const people = normalizeSettlementParticipants(trip?.settlementParticipants).length;
+  const travelKRW = totalKRW - (byDay[0] ?? 0);
+  const known = recordedCount > 0 || excludedCount === 0;
+  const averageDailyKRW = known && dayCount ? Math.round(travelKRW / dayCount) : null;
+  const perPersonKRW = known ? Math.round(totalKRW / people) : null;
+  const dailyPerPersonKRW = known && dayCount ? Math.round(travelKRW / dayCount / people) : null;
+  return { totalKRW, averageDailyKRW, perPersonKRW, dailyPerPersonKRW, people, dayCount,
+    recordedCount, excludedCount, byDay, byCategory, byPayment };
 }
 
 export function getPreparationLabel(value) {

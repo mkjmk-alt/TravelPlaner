@@ -6,6 +6,8 @@ import { createServer } from 'vite';
 
 const projectRoot = new URL('..', import.meta.url).pathname;
 let viteServer;
+let ExpenseSplitFields;
+let ExpenseComparison;
 let ExpensePayerSelect;
 let ExpensePayerSelectMenu;
 
@@ -17,7 +19,8 @@ before(async () => {
     root: projectRoot,
     server: { middlewareMode: true }
   });
-  ({ ExpensePayerSelect, ExpensePayerSelectMenu } = await viteServer.ssrLoadModule('/src/App.jsx'));
+  ({ ExpenseSplitFields, ExpensePayerSelect, ExpensePayerSelectMenu } = await viteServer.ssrLoadModule('/src/App.jsx'));
+  ({ ExpenseComparison } = await viteServer.ssrLoadModule('/src/ExpenseComparison.jsx'));
 });
 
 after(async () => {
@@ -64,4 +67,29 @@ test('renders selectable listbox options and emits the chosen participant id', (
   assert.equal(optionElements[1].props.role, 'option');
   optionElements[1].props.onClick();
   assert.equal(selectedId, 'jisu');
+});
+
+test('the split editor can remove the payer and keeps the last beneficiary selected', () => {
+  const participants = [{ id: 'friend', name: '친구' }];
+  let draft = { payerId: 'self', participantIds: ['self', 'friend'] };
+  const render = () => ExpenseSplitFields({ participants, ...draft, onChange: patch => { draft = { ...draft, ...patch }; } });
+  const buttons = () => render().props.children[1].props.children[1].props.children;
+  buttons()[0].props.onClick();
+  assert.equal(draft.participantIdsExplicit, true);
+  assert.deepEqual(draft.participantIds, ['friend']);
+  assert.equal(buttons()[1].props.disabled, true);
+  render().props.children[0].props.children[1].props.onChange('self');
+  assert.deepEqual(draft.participantIds, ['friend']);
+});
+
+test('comparison renders daily, category, payment and per-person results from stored expenses', () => {
+  const trips = [
+    { id: 'a', name: 'A', startDate: '2026-03-01', endDate: '2026-03-02', settlementParticipants: [{ id: 'friend', name: '친구' }],
+      expenses: [{ amount: 100, day: 0 }, { amount: 202, day: 2, paymentMethod: 'cash' }] },
+    { id: 'b', name: 'B', expenses: [{ amount: 1, currency: 'USD' }] }
+  ];
+  const markup = renderToStaticMarkup(React.createElement(ExpenseComparison, { trips, activeTripId: 'a' }));
+  for (const label of ['1인당', '하루 1인당', '일차별 지출', '카테고리별 지출', '결제 수단별 지출']) assert.ok(markup.includes(label));
+  assert.match(markup, /하루 1인당<\/th><td>₩51<\/td><td>—/);
+  assert.match(markup, /1인당<\/th><td>₩151/);
 });

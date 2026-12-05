@@ -105,6 +105,6 @@ test('renders the existing checklist supplied by the parent only for editable tr
 test('passes a map focus callback into the travel memory panel', () => {
   assert.match(appSource, /viewMode === ['"]memory['"]/);
   assert.match(appSource, /onOpenPlace=\{openMemoryPlace\}/);
-  assert.match(appSource, /setPendingMemoryMapFocus\(coordinates\)/);
+  assert.match(appSource, /setPendingFocusPlace\(mapPlace\)/);
   assert.match(appSource, /runOrQueueMapCameraAction\(mapRef, pendingMapCameraActionRef, \(activeMap\) => \{\s*activeMap\.panTo\(pendingMemoryMapFocus\);\s*activeMap\.setZoom\(16\);/);
 });

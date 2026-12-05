@@ -1,3 +1,5 @@
+import { MAX_BACKUP_BYTES, planTripRestore, readTripBackup } from './tripBackupImport';
+import { getPrivateCloudTrip, localTripMedia, persistBackupMedia, portableTrip, tripWithoutMedia } from './portableMedia';
 // Build Version: v1.2.2-build-trigger-fix
 import React, { lazy, Suspense, useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -26,6 +28,7 @@ import { getSavedPlaceEntries } from './savedPlacePresentation.js';
 import ItineraryEditDialog from './ItineraryEditDialog.jsx';
 import ItineraryPlaceName from './ItineraryPlaceName.jsx';
 import { getItineraryDisplayName, getItineraryNameLookupID, getItineraryPlaceLabel } from './itineraryPlaceName.js';
+import useMapPlaceCoordinates from './useMapPlaceCoordinates';
 import useItineraryRoadRoutes from './useItineraryRoadRoutes';
 import ItineraryRouteSettings from './MapRouteSettings';
 import { createNearbyOrderPreview, applyNearbyOrderPreview, sortDayItems, applyEditedDayItems, moveDayItem, isRouteOrderFixed } from './itineraryOrder';
@@ -41,7 +44,7 @@ import {
 import { convertLegacyUserStateRows, hashLegacySnapshot } from './sync/legacyUserStateImporter.js';
 import { planCollectionChanges, syncRecordsUnchanged } from './sync/collectionChanges.js';
 import SyncMigrationDialog from './components/SyncMigrationDialog.jsx';
-import { EXPENSE_CATEGORIES, createBudgetRateSnapshot, expenseCategory, getBudgetExpenseRate, getBudgetLimit, getExpenseDay, getExpenseKRW, getExpenseQuote as getEffectiveExchangeRate, getPreparationLabel, resolveExpenseConversion } from './expenseOverview.js';
+import { EXPENSE_CATEGORIES, EXPENSE_PAYMENT_LABELS, summarizeTripExpenses, createBudgetRateSnapshot, expenseCategory, getBudgetExpenseRate, getBudgetLimit, getExpenseDay, getExpenseKRW, getExpenseQuote as getEffectiveExchangeRate, getPreparationLabel, resolveExpenseConversion } from './expenseOverview.js';
 import ExpenseDialog from './ExpenseDialog.jsx';
 import './index.css';
 
@@ -544,7 +547,9 @@ const getComparableTrip = (trip) => {
 };
 
 const getShareableTrip = (trip) => {
-  const shareableTrip = { ...(trip || {}) };
+  const shareableTrip = tripWithoutMedia(trip);
+  if (shareableTrip.sharedSourceTripID) shareableTrip.id = shareableTrip.sharedSourceTripID;
+  delete shareableTrip.sharedSourceTripID;
   delete shareableTrip.sharedId;
   delete shareableTrip.sharedManagementToken;
   return shareableTrip;
@@ -557,18 +562,15 @@ const removeShareMetadata = (trip) => {
   return localTrip;
 };
 
-const getPrivateCloudTrip = (trip) => {
-  const cloudTrip = { ...(trip || {}) };
-  // The creator-only revocation secret must remain in this device's local storage.
-  delete cloudTrip.sharedManagementToken;
-  return cloudTrip;
-};
-
 const preserveLocalShareMetadata = (trip, localTrip) => {
   const nextTrip = { ...(trip || {}) };
   if (!nextTrip.sharedId && localTrip?.sharedId) nextTrip.sharedId = localTrip.sharedId;
   if (localTrip?.sharedManagementToken) {
     nextTrip.sharedManagementToken = localTrip.sharedManagementToken;
+  }
+  if (localTrip?.sharedSourceTripID) {
+    nextTrip.id = localTrip.id;
+    nextTrip.sharedSourceTripID = localTrip.sharedSourceTripID;
   }
   return nextTrip;
 };
@@ -581,12 +583,18 @@ const areTripsEqual = (left, right) => {
   }
 };
 
+const areSharedTripsEqual = (left, right) => areTripsEqual(
+  withSyncDisplayDefaults(getShareableTrip(left)),
+  withSyncDisplayDefaults(getShareableTrip(right))
+);
+
 const requestSharedTripApi = async ({
   method = 'GET',
   id = '',
   tripData,
   accessToken = '',
-  managementToken = ''
+  managementToken = '',
+  expectedUpdatedAt
 }) => {
   const url = new URL('/api/shared-trips', window.location.origin);
   if (id) url.searchParams.set('id', id);
@@ -599,7 +607,10 @@ const requestSharedTripApi = async ({
   const response = await fetch(url, {
     method,
     headers,
-    body: tripData === undefined ? undefined : JSON.stringify({ trip_data: tripData }),
+    body: tripData === undefined ? undefined : JSON.stringify({
+      trip_data: tripData,
+      expected_updated_at: expectedUpdatedAt
+    }),
     credentials: 'same-origin'
   });
   const payload = await response.json().catch(() => ({}));
@@ -1062,23 +1073,24 @@ export const ExpensePayerSelect = ({ id, labelId, ariaLabel, options, value, onC
   );
 };
 
-const ExpenseSplitFields = ({ participants, payerId, participantIds, onChange, compact = false }) => {
+export const ExpenseSplitFields = ({ participants, payerId, participantIds, participantIdsExplicit, onChange, compact = false }) => {
   const safeParticipants = normalizeSettlementParticipants(participants);
   const selectedIds = Array.isArray(participantIds) && participantIds.length > 0
     ? participantIds
     : ['self'];
   const safePayerId = safeParticipants.some(person => person.id === payerId) ? payerId : 'self';
   const selectPayer = (nextPayerId) => {
-    onChange(createExpensePayerSelection(nextPayerId, selectedIds));
+    onChange(createExpensePayerSelection(nextPayerId, selectedIds, participantIdsExplicit));
   };
   const toggleParticipant = (participantId) => {
     const nextIds = selectedIds.includes(participantId)
       ? selectedIds.filter(id => id !== participantId)
       : [...selectedIds, participantId];
-    if (participantId === safePayerId && selectedIds.includes(participantId)) return;
+    if (!nextIds.length) return;
     onChange({
       payerId: safePayerId,
-      participantIds: nextIds.length > 0 ? nextIds : [safePayerId]
+      participantIds: nextIds,
+      participantIdsExplicit: true
     });
   };
 
@@ -1106,6 +1118,7 @@ const ExpenseSplitFields = ({ participants, payerId, participantIds, onChange, c
                 type="button"
                 className={`expense-split-participant${isSelected ? ' is-selected' : ''}`}
                 aria-pressed={isSelected}
+                disabled={isSelected && selectedIds.length === 1}
                 onClick={() => toggleParticipant(person.id)}
               >
                 {person.name}
@@ -1113,7 +1126,7 @@ const ExpenseSplitFields = ({ participants, payerId, participantIds, onChange, c
             );
           })}
         </div>
-        <p className="expense-split-hint">선택한 사람 수로 1/n 정산합니다. 지출자는 자동으로 포함됩니다.</p>
+        <p className="expense-split-hint">선택한 사람끼리 지출을 나눠요.</p>
       </div>
     </div>
   );
@@ -1160,6 +1173,8 @@ function App() {
 
   // --- GLOBAL UI & AUTH STATE ---
   const [session, setSession] = useState(null);
+  const restoreOwnerRef = useRef(null);
+  useEffect(() => { restoreOwnerRef.current = session?.user?.id ?? null; }, [session?.user?.id]);
   const syncRepositoryRef = useRef(null);
   const syncRecordsRef = useRef(new Map());
   const syncReadyUserRef = useRef('');
@@ -1372,15 +1387,13 @@ function App() {
     if (windowSize.width < 768) setSheetMode('full');
   };
   const openMemoryPlace = (place) => {
-    const coordinates = getPlaceCoordinates(place?.lat, place?.lng);
-    if (!coordinates) return;
+    if (!getRoutePoint(place) && !getGooglePlaceID(place)) return;
 
     const mapPlace = {
       ...place,
       name: place.name || '일정 장소',
       displayName: place.name || '일정 장소',
       loc: place.address || '',
-      ...coordinates,
       emoji: place.emoji || '📍'
     };
     setSelectedPlace(mapPlace);
@@ -1392,7 +1405,7 @@ function App() {
       setSidebarOpen(mobileSelection.showSidebar);
       if (windowSize.width < 768) setSheetMode('full');
     }
-    setPendingMemoryMapFocus(coordinates);
+    setPendingFocusPlace(mapPlace);
   };
   const openFavorites = () => {
     setIsMobileHeaderHidden(false);
@@ -1466,7 +1479,7 @@ function App() {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
   const [map, setMap] = useState(null);
-  const [pendingMemoryMapFocus, setPendingMemoryMapFocus] = useState(null);
+  const [pendingFocusPlace, setPendingFocusPlace] = useState(null);
   const mapRef = useRef(null);
   const pendingMapCameraActionRef = useRef(null);
   const [selectedPlace, setSelectedPlace] = useState(null);
@@ -1655,6 +1668,7 @@ function App() {
   const sharedTripIdsKey = Array.from(new Set(
     (trips || []).filter(trip => trip.sharedId).map(trip => String(trip.sharedId))
   )).sort().join(',');
+  const sharedWritesRef = useRef(new Map());
   const suggestionRequestRef = useRef(0);
   const autocompleteSessionTokenRef = useRef(null);
   const makeEntityId = () => crypto.randomUUID();
@@ -2037,7 +2051,7 @@ function App() {
     setShowExpenseComparison(false);
     // Do not carry a previous trip's payer or participants into a new trip.
     setExpenseInput(current => ({ ...current, desc: '', amount: '', memo: '', currency: '', paymentMethod: 'card', conversionMode: 'auto', manualAmountKRW: '', manualExchangeRate: '',
-      category: 'other', preparationLabel: '', payerId: 'self', participantIds: ['self'] }));
+      category: 'other', preparationLabel: '', payerId: 'self', participantIds: ['self'], participantIdsExplicit: false }));
     setEditingExpenseId(null);
     setExpenseEditInput(null);
     setAddingExpense(false);
@@ -2322,13 +2336,14 @@ function App() {
     let cancelled = false;
     let polling = false;
     const pollSharedTrips = async () => {
-      if (cancelled || polling || !navigator.onLine) return;
+      if (cancelled || polling || !navigator.onLine || sharedWritesRef.current.size > 0) return;
+      const generation = syncWorkRef.current.version;
       polling = true;
       try {
         const results = await Promise.allSettled(
           sharedIds.map(sharedId => requestSharedTripApi({ id: sharedId }))
         );
-        if (cancelled) return;
+        if (cancelled || generation !== syncWorkRef.current.version || sharedWritesRef.current.size > 0) return;
 
         const remoteTrips = new Map();
         results.forEach(result => {
@@ -2345,7 +2360,7 @@ function App() {
           let changed = false;
           const nextTrips = (previousTrips || []).map(trip => {
             const remoteTrip = remoteTrips.get(String(trip.sharedId || ''));
-            if (!remoteTrip || areTripsEqual(trip, remoteTrip)) return trip;
+            if (!remoteTrip || areSharedTripsEqual(trip, remoteTrip)) return trip;
             changed = true;
             return preserveLocalShareMetadata(remoteTrip, trip);
           });
@@ -2401,11 +2416,18 @@ function App() {
   }, [activeTripId]);
 
   const reserveItems = useMemo(() => activeTrip?.reserveItems || [], [activeTrip]);
-  const mapRouteGroups = useMemo(() => buildItineraryRouteGroups({ itinerary, activeDay, showFullRoute }), [itinerary, activeDay, showFullRoute]);
+  const { getPoint, ready: coordinatesReady } = useMapPlaceCoordinates({
+    maps: window.google?.maps, itinerary, reserveItems, favorites
+  });
+  const pendingMemoryMapFocus = useMemo(() => pendingFocusPlace === selectedPlace ? getPoint(pendingFocusPlace) : null,
+    [getPoint, pendingFocusPlace, selectedPlace]);
+  const mapRouteGroups = useMemo(() => buildItineraryRouteGroups({ itinerary, activeDay, showFullRoute, getPoint }),
+    [itinerary, activeDay, showFullRoute, getPoint]);
   const mapRoadRoutes = useItineraryRoadRoutes({
     groups: mapRouteGroups,
     settings: mapRouteSettings,
-    isReady: Boolean(map) && shouldRenderMapPane({ isBottomNavigationViewport, mapVisible: mobileRootPresentation.mapVisible })
+    session,
+    isReady: coordinatesReady && Boolean(map) && shouldRenderMapPane({ isBottomNavigationViewport, mapVisible: mobileRootPresentation.mapVisible })
   });
   const budgetSettings = activeTrip?.budgetSettings || { limitKRW: 1000000, travelCurrency: 'USD', exchangeRates: {}, categoryBudgets: {} };
   const expenses = useMemo(() => activeTrip?.expenses || [], [activeTrip]);
@@ -2594,7 +2616,7 @@ function App() {
     }
   };
 
-  const savedPlaceEntries = useMemo(() => getSavedPlaceEntries(favorites), [favorites]);
+  const savedPlaceEntries = useMemo(() => getSavedPlaceEntries(favorites, getPoint), [favorites, getPoint]);
   const groupedFavorites = useMemo(() => {
     const groups = Object.create(null);
     savedPlaceEntries.forEach(entry => {
@@ -2893,14 +2915,26 @@ function App() {
     updateFavoriteCurrencies((favoriteCurrencies || []).filter(currencyCode => currencyCode !== code));
   };
 
-  const syncTripsToCloud = async (newTrips) => {
+  const syncTripsToCloud = async (newTrips, { requireLocalSave = false, onLocalSave } = {}) => {
     const generation = markSyncMutation('trip');
+    const changedShares = [];
+    for (const next of newTrips) {
+      if (!next.sharedId || next.localOnly) continue;
+      const previous = trips.find(trip => trip.sharedId === next.sharedId);
+      const queued = sharedWritesRef.current.get(next.sharedId);
+      if (previous && !areSharedTripsEqual(previous, next)) {
+        changedShares.push({ previous: queued?.previous ?? previous, next });
+      }
+    }
     setSyncStatus('saving');
-    setTrips(newTrips);
     if (!writeStoredJson(LOCAL_SYNC_TRIPS_KEY, newTrips)) {
       setSyncStatus("error");
+      if (requireLocalSave) throw new Error('기기 저장 공간을 확인한 뒤 다시 시도해주세요.');
+      setTrips(newTrips);
       return;
     }
+    setTrips(newTrips);
+    onLocalSave?.();
 
     if (!isOnline) {
       setSyncStatus('offline');
@@ -2918,22 +2952,35 @@ function App() {
       return;
     }
 
-    // 2. Sync individual shared trips through the server-only sharing API.
-    for (const trip of syncReadyUserRef.current === userID ? cloudTrips : []) {
-      if (trip.sharedId) {
-        try {
-          await requestSharedTripApi({
-            method: 'PATCH',
-            id: trip.sharedId,
-            tripData: getShareableTrip(trip),
-            accessToken: session?.access_token || '',
-            managementToken: trip.sharedManagementToken || ''
-          });
-        } catch (err) {
-          console.error("Shared trip update failed:", err);
-          setSyncStatus('error');
-          return;
+    // Publish only the shared trips edited in this action.
+    for (const change of changedShares) {
+      const { previous, next } = change;
+      const id = next.sharedId;
+      if (sharedWritesRef.current.has(id)) {
+        setSyncStatus('error');
+        return;
+      }
+      sharedWritesRef.current.set(id, change);
+      try {
+        const remote = await requestSharedTripApi({ id });
+        if (!remote.updated_at || !areSharedTripsEqual(previous, remote.trip_data)) {
+          throw new Error('공유 일정이 변경되었어요. 최신 일정을 확인한 뒤 편집해주세요.');
         }
+        await requestSharedTripApi({
+          method: 'PATCH',
+          id,
+          tripData: getShareableTrip(next),
+          expectedUpdatedAt: remote.updated_at,
+          accessToken: session?.access_token || '',
+          managementToken: next.sharedManagementToken || ''
+        });
+      } catch (error) {
+        setModalConfig({ type: 'error', title: '공유 일정 저장 실패', message: error.message });
+        setShowCustomModal(true);
+        setSyncStatus('error');
+        return;
+      } finally {
+        sharedWritesRef.current.delete(id);
       }
     }
     setSyncStatus('saved');
@@ -3104,14 +3151,38 @@ function App() {
     try {
       const data = await requestSharedTripApi({ id: code.trim() });
 
-      if ((trips || []).some(t => t.sharedId === data.id)) {
+      if (data.trip_data.shareMode === 'readOnly') {
+        setReadOnlySharedTrip({ ...data.trip_data, sharedId: data.id });
+        setActiveTripId(`readonly-${data.id}`);
+        setMobileRootTab('trips');
+        setViewMode('itinerary');
+        setShowJoinTripModal(false);
+        setJoinTripCode('');
+        return;
+      }
+
+      const existing = trips.find(t => t.sharedId === data.id);
+      if (existing && readOnlySharedTrip?.sharedId === data.id) {
+        setReadOnlySharedTrip(null);
+        setShowJoinTripModal(false);
+        openItinerary(existing.id);
+        return;
+      }
+      if (existing) {
         setJoinTripError('이미 참여 중인 여행입니다.');
         return;
       }
 
-      const joinedTrip = { ...data.trip_data, sharedId: data.id };
+      const joinedTrip = withSyncDisplayDefaults({
+        ...data.trip_data, sharedId: data.id,
+        ...(data.trip_data.shareMode === 'collaborative' && {
+          id: 'shared-' + data.id,
+          sharedSourceTripID: data.trip_data.id
+        })
+      });
       const newTrips = [joinedTrip, ...(trips || [])];
       await syncTripsToCloud(newTrips);
+      setReadOnlySharedTrip(null);
       openItinerary(joinedTrip.id);
       setShowJoinTripModal(false);
       setJoinTripCode('');
@@ -3186,7 +3257,7 @@ function App() {
       activeMap.panTo(pendingMemoryMapFocus);
       activeMap.setZoom(16);
     });
-    setPendingMemoryMapFocus(null);
+    setPendingFocusPlace(null);
   }, [pendingMemoryMapFocus]);
 
   useEffect(() => {
@@ -3196,7 +3267,7 @@ function App() {
     const items = showFullRoute || !activeDay
       ? itinerary.flatMap(day => day.items || [])
       : activeDay === 'reserve' ? reserveItems : itinerary.find(day => parseDay(day.day) === targetDay)?.items || [];
-    const coordinates = items.map(getRoutePoint).filter(Boolean);
+    const coordinates = items.map(getPoint).filter(Boolean);
     if (!coordinates.length) return;
     if (coordinates.length === 1) {
       map.panTo(coordinates[0]);
@@ -3211,7 +3282,7 @@ function App() {
     });
     map.fitBounds(bounds, 50);
     return () => listener.remove();
-  }, [activeDay, itinerary, map, reserveItems, showFullRoute, viewMode]);
+  }, [activeDay, itinerary, map, reserveItems, showFullRoute, viewMode, getPoint]);
 
   // --- TRIP DATA MUTATORS ---
   const rememberTripForUndo = (trip) => {
@@ -3288,7 +3359,7 @@ function App() {
   const previewNearbyOrder = (dayPlan) => {
     if (!activeTripId || isReadOnlyTrip) return;
     setActiveDay(parseDay(dayPlan.day));
-    setNearbyOrderPreview({ ...createNearbyOrderPreview(dayPlan), tripId: activeTripId });
+    setNearbyOrderPreview({ ...createNearbyOrderPreview(dayPlan, getPoint), tripId: activeTripId });
   };
   const applyNearbyOrder = () => {
     if (!nearbyOrderPreview || nearbyOrderPreview.tripId !== activeTripId || isReadOnlyTrip) return;
@@ -3425,16 +3496,20 @@ function App() {
     dismissOnboarding();
   };
 
-  const exportTripBackupAsJson = (trip = activeTrip) => {
+  const exportTripBackupAsJson = async (trip = activeTrip) => {
     if (!trip) return;
-
-    const exportData = { ...trip };
-    delete exportData.sharedId;
-    delete exportData.sharedManagementToken;
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
-    const safeName = (trip.name || "travel-plan").replace(/[^\w가-힣-]+/g, "_");
-    saveBlobAsFile(blob, safeName + "-backup.json");
-    setModalConfig({ type: "success", title: "여행 데이터 백업 완료", message: "일정·지출·예산이 포함된 여행 데이터 백업 파일을 저장했습니다." });
+    const owner = session?.user?.id ?? null;
+    try {
+      const rows = isReadOnlyTrip ? [] : await localTripMedia(owner, trip.id);
+      if (restoreOwnerRef.current !== owner) return;
+      const blob = new Blob([JSON.stringify(portableTrip(trip, rows))], { type: 'application/json' });
+      if (blob.size > MAX_BACKUP_BYTES) throw new Error('첨부 파일을 포함한 백업은 최대 20 MiB까지 저장할 수 있어요.');
+      const safeName = (trip.name || 'travel-plan').replace(/[^\w가-힣-]+/g, '_');
+      saveBlobAsFile(blob, safeName + '-backup.json');
+      setModalConfig({ type: 'success', title: '여행 데이터 백업 완료', message: '여행과 이 기기에 보관한 사진·예약 파일을 백업했어요.' });
+    } catch (error) {
+      setModalConfig({ type: 'error', title: '백업 실패', message: error.message });
+    }
     setShowCustomModal(true);
   };
 
@@ -3518,83 +3593,74 @@ function App() {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json,application/json';
-    input.onchange = async (e) => {
-      const file = e.target.files[0];
+    const ownerID = session?.user?.id ?? null;
+    input.onchange = async event => {
+      const file = event.target.files?.[0];
       if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        try {
-          const content = event.target.result;
-          const data = JSON.parse(content);
-
-          if (!data.name || !data.itinerary) {
-            setModalConfig({ 
-              type: 'error', 
-              title: '업로드 실패', 
-              message: '올바른 형식의 여행 일정 JSON 파일이 아닙니다. name과 itinerary 필드가 필요합니다.' 
-            });
-            setShowCustomModal(true);
-            return;
-          }
-
-          const newId = Date.now().toString();
-          const newTrip = {
-            id: newId,
-            name: data.name || "업로드한 여행",
-            country: data.country || "",
-            ...(Object.hasOwn(data, "lodgings") ? { lodgings: data.lodgings } : {}),
-            startDate: data.startDate || new Date().toISOString().split('T')[0],
-            endDate: data.endDate || new Date().toISOString().split('T')[0],
-            itinerary: (data.itinerary || []).map((day, idx) => ({
-              ...day,
-              day: day.day || idx + 1,
-              items: (day.items || []).map(item => ({
-                ...item,
-                id: item.id || Math.random().toString(36).substr(2, 9)
-              }))
-            })),
-            reserveItems: (Array.isArray(data.reserveItems) ? data.reserveItems : []).map(item => ({
-              ...item,
-              id: item.id || Math.random().toString(36).substr(2, 9)
-            })),
-            budgetSettings: data.budgetSettings || { limitKRW: 1000000, travelCurrency: 'USD' },
-            expenses: (data.expenses || []).map(exp => ({
-              ...exp,
-              id: exp.id || Math.random().toString(36).substr(2, 9),
-              createdAt: exp.createdAt || Date.now(),
-              category: exp.category || 'other',
-              memo: exp.memo || ''
-            })),
-            settlementParticipants: normalizeSettlementParticipants(data.settlementParticipants),
-            checklist: Array.isArray(data.checklist) ? data.checklist : getDefaultChecklist(),
-            travelDetails: getTravelDetails(data),
-            journalEntries: getJournalEntries(data),
-            reminders: data.reminders || { enabled: false, minutesBefore: 30 },
-            createdAt: Date.now()
-          };
-
-          const newTrips = [newTrip, ...trips];
-          await syncTripsToCloud(newTrips);
-          setActiveTripId(newId);
-          
-          setModalConfig({ 
-            type: 'success', 
-            title: '업로드 완료', 
-            message: `'${newTrip.name}' 일정을 성공적으로 불러왔습니다.` 
-          });
-          setShowCustomModal(true);
-        } catch (err) {
-          console.error("JSON parsing error:", err);
-          setModalConfig({ 
-            type: 'error', 
-            title: '파일 오류', 
-            message: 'JSON 파일을 파싱하는 중 오류가 발생했습니다.' 
-          });
-          setShowCustomModal(true);
-        }
+      const notify = (type, title, message) => {
+        setModalConfig({ type, title, message });
+        setShowCustomModal(true);
       };
-      reader.readAsText(file);
+      try {
+        const { data, digest } = await readTripBackup(file);
+        const receiptKey = 'tripplot_backup_import_' + (ownerID || 'guest') + '_' + digest;
+        const restore = async () => {
+          if (restoreOwnerRef.current !== ownerID) throw new Error('계정이 변경되었어요. 백업 파일을 다시 선택해주세요.');
+          const latestTrips = readStoredJson(LOCAL_SYNC_TRIPS_KEY, trips);
+          const receiptID = readStoredJson(receiptKey, null);
+          const clean = tripWithoutMedia(data);
+          const comparable = trip => withSyncDisplayDefaults(tripWithoutMedia(trip));
+          const decide = list => planTripRestore(comparable(clean), digest, list.map(comparable), receiptID);
+          const plan = decide(latestTrips);
+          const existing = plan.kind === 'existing';
+          if (plan.kind === 'conflict' && !window.confirm('같은 ID의 여행이 있어요. 백업을 별도 여행으로 가져올까요?')) return;
+          if (plan.kind === 'deleted' && !window.confirm('이전에 가져온 뒤 삭제한 여행이에요. 백업에서 복원할까요?')) return;
+          const newId = plan.id ?? crypto.randomUUID();
+          const startDate = data.startDate || formatLocalDate(new Date());
+          const withItemID = item => ({ ...item, id: item.id ?? crypto.randomUUID() });
+          const newTrip = existing ? latestTrips.find(trip => trip.id === newId) : withSyncDisplayDefaults({
+            ...clean, id: newId,
+            journalEntries: clean.journalEntries?.map((entry, index) => entry.id != null ? entry : { ...entry, id: 'journal-' + digest + '-' + index }),
+            country: data.country ?? '', startDate, endDate: data.endDate || getEndDateForDayCount(startDate, data.itinerary.length),
+            itinerary: data.itinerary.map((day, index) => ({ ...day, day: day.day || index + 1, items: day.items.map(withItemID) })),
+            reserveItems: (data.reserveItems || []).map(withItemID), expenses: (data.expenses || []).map(withItemID),
+            budgetSettings: data.budgetSettings ?? { limitKRW: 1000000, travelCurrency: 'USD' },
+            createdAt: data.createdAt ?? Date.now()
+          });
+          const undoMedia = await persistBackupMedia(data, newTrip, ownerID, existing);
+          let receiptWritten = false;
+          let saved = false;
+          try {
+            if (restoreOwnerRef.current !== ownerID) throw new Error('계정이 변경되었어요.');
+            const current = readStoredJson(LOCAL_SYNC_TRIPS_KEY, trips);
+            const fresh = decide(current);
+            if (fresh.kind !== plan.kind || fresh.id !== plan.id || readStoredJson(receiptKey, null) !== receiptID ||
+                (existing && JSON.stringify(current.find(trip => trip.id === newId)) !== JSON.stringify(newTrip)) ||
+                (!existing && current.some(trip => trip.id === newId))) {
+              throw new Error('여행이 변경되었어요. 백업 파일을 다시 선택해주세요.');
+            }
+            if (!writeStoredJson(receiptKey, newId)) throw new Error('백업 이력을 저장할 공간이 부족해요.');
+            receiptWritten = true;
+            if (!existing) await syncTripsToCloud([newTrip, ...current], { requireLocalSave: true, onLocalSave: () => { saved = true; } });
+          } catch (error) {
+            if (!saved) {
+              if (receiptWritten) {
+                if (receiptID == null) localStorage.removeItem(receiptKey);
+                else writeStoredJson(receiptKey, receiptID);
+              }
+              await undoMedia();
+            }
+            throw error;
+          }
+          if (restoreOwnerRef.current !== ownerID || !readStoredJson(LOCAL_SYNC_TRIPS_KEY, trips).some(trip => trip.id === newId)) return;
+          setActiveTripId(newId);
+          notify('success', existing ? '이미 보관한 여행' : '백업 복원 완료', newTrip.name + ' 여행을 선택했어요.');
+        };
+        if (navigator.locks) await navigator.locks.request('tripplot-backup-import', restore);
+        else await restore();
+      } catch (error) {
+        if (restoreOwnerRef.current === ownerID) notify('error', '백업 복원 실패', error.message || '백업을 불러오지 못했어요.');
+      }
     };
     input.click();
   };
@@ -3930,7 +3996,7 @@ function App() {
       memo: (input.memo || '').trim(), day, time: input.time || '',
       preTripExpenseLabel: day === 0 ? getPreparationLabel(input.preparationLabel) || null : null,
       ...(!keepsRecordedConversion && { exchangeRateReferenceDate: rateDate }),
-      payerId: split.payerId, participantIds: split.participantIds
+      ...split, ...(input.participantIdsExplicit === true && { participantIdsExplicit: true })
     };
   };
 
@@ -3963,8 +4029,7 @@ function App() {
       day: getExpenseDay(expense),
       time: expense.time || '',
       preparationLabel: expense.preTripExpenseLabel || '',
-      payerId: split.payerId,
-      participantIds: split.participantIds
+      ...split, participantIdsExplicit: expense.participantIdsExplicit === true
     });
   };
 
@@ -4085,7 +4150,7 @@ function App() {
     const moveWithinList = direction => isReserve ? moveReserveItem(item.id, direction) : moveItineraryItem(day, item.id, direction);
     const deleteItem = () => isReserve ? removeReserveItem(item.id) : removeFromItinerary(day, item.id);
     const name = itineraryPlaceLabel(item);
-    const position = getPlaceCoordinates(item.lat, item.lng);
+    const position = getPoint(item);
     const placeID = getGooglePlaceID(item);
     const address = String(item.loc || item.address || '').trim();
     const showAddress = address && address.toLowerCase() !== name.toLowerCase();
@@ -4126,6 +4191,7 @@ function App() {
           <PlaceBusinessDetails iconOnly place={item} name={name}
             visitDate={isReserve ? undefined : tripDayDate(activeTrip?.startDate, parseDay(day))} />
           {(!isReserve || !isReadOnlyTrip) && <ItineraryRowMenu name={name}
+            mediaOwner={!isReadOnlyTrip ? { account: session?.user?.id, trip: activeTrip.id, owner: item.id } : undefined}
             onEdit={!isReserve && !isReadOnlyTrip ? () => startEditingItineraryItem(day, item) : undefined}
             onMoveUp={index > 0 && !isReadOnlyTrip ? () => moveWithinList('up') : undefined}
             onMoveDown={index < itemCount - 1 && !isReadOnlyTrip ? () => moveWithinList('down') : undefined}
@@ -4309,7 +4375,6 @@ function App() {
       }
       const response = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
         input: query,
-        includedRegionCodes: ['kr'],
         sessionToken: autocompleteSessionTokenRef.current || undefined
       });
       if (requestId !== suggestionRequestRef.current) return;
@@ -4460,7 +4525,6 @@ function App() {
 
   const totalSpots = (itinerary || []).reduce((acc, day) => acc + (day.items || []).length, 0);
   const unconvertedExpenses = expenses.filter(expense => getExpenseAmountKRW(expense) === null).length;
-  const confirmedExpenseCount = expenses.length - unconvertedExpenses;
   const expenseConversionNotice = unconvertedExpenses > 0 ? `환율 미확인 ${unconvertedExpenses}건은 원화 합계와 함께 정산에서 제외돼요.` : '';
   const totalSpentKRW = (expenses || []).reduce((acc, curr) => acc + (getExpenseAmountKRW(curr) ?? 0), 0);
   const expenseTotalsByCurrency = useMemo(() => (expenses || []).reduce((totals, expense) => {
@@ -4611,32 +4675,21 @@ function App() {
   const localBudgetBalance = budgetLimitKRW > 0 && budgetCurrency !== 'KRW' && budgetCurrencyRate > 0
     ? `약 ${getCurrencySymbol(budgetCurrency)}${Math.round(Math.abs(budgetBalanceKRW) / budgetCurrencyRate).toLocaleString('ko-KR')} ${budgetCurrency}`
     : '';
-  // getExpenseAmountKRW is intentionally scoped to the active trip's settings.
-  /* eslint-disable react-hooks/exhaustive-deps */
   const categoryTotalsKRW = useMemo(() => (expenses || []).reduce((totals, expense) => {
     const category = expenseCategory(expense.category).value;
-    totals[category] = (totals[category] || 0) + (getExpenseAmountKRW(expense) ?? 0);
+    const budgetAmount = getExpenseKRW(expense, exchangeRates, budgetSettings, { useBudgetRate: true });
+    totals[category] = (totals[category] || 0) + (budgetAmount ?? 0);
     return totals;
   }, {}), [expenses, exchangeRates, budgetSettings]);
-  /* eslint-enable react-hooks/exhaustive-deps */
   const categoryBudgetEntries = EXPENSE_CATEGORIES.map(category => ({
     ...category,
     spent: categoryTotalsKRW[category.value] || 0,
     budget: Number(budgetSettings.categoryBudgets?.[category.value] ?? (category.value === 'lodging' ? budgetSettings.categoryBudgets?.stay : undefined)) || 0
   }));
-  /* eslint-disable react-hooks/exhaustive-deps */
-  const paymentTotalsKRW = useMemo(() => (expenses || []).reduce((totals, expense) => {
-    const paymentMethod = PAYMENT_METHODS.some(method => method.value === expense.paymentMethod) ? expense.paymentMethod : 'unassigned';
-    totals[paymentMethod] = (totals[paymentMethod] || 0) + (getExpenseAmountKRW(expense) ?? 0);
-    return totals;
-  }, {}), [expenses, exchangeRates, budgetSettings]);
-  const dailyExpenseTotalsKRW = useMemo(() => (expenses || []).reduce((totals, expense) => {
-    const day = getExpenseDay(expense);
-    totals[day] = (totals[day] || 0) + (getExpenseAmountKRW(expense) ?? 0);
-    return totals;
-  }, {}), [expenses, exchangeRates, budgetSettings]);
-  /* eslint-enable react-hooks/exhaustive-deps */
-  const averageDailySpendKRW = itinerary.length > 0 ? Math.round(totalSpentKRW / itinerary.length) : 0;
+  const statistics = useMemo(() => summarizeTripExpenses(activeTrip), [activeTrip]);
+  const statisticsNotice = statistics.excludedCount ? `환율 미확인 ${statistics.excludedCount}건은 통계에서 제외했어요.` : '';
+  const statisticMoney = value => value == null ? '—' : formatExpenseKRW(value);
+  const statisticsTotal = statistics.recordedCount || !statistics.excludedCount ? statistics.totalKRW : null;
   const budgetPanelItems = [
     { key: 'exchange', label: '통화 설정', activeColor: '#1d4ed8', activeBackground: '#dbeafe' },
     { key: 'category', label: '예산 설정', activeColor: '#92400e', activeBackground: '#fef3c7' },
@@ -4994,7 +5047,7 @@ function App() {
         <details className="expense-editor-section">
           <summary>함께 정산 · {input.participantIds.length}명</summary>
           <ExpenseSplitFields participants={settlementParticipants} payerId={input.payerId} participantIds={input.participantIds}
-            onChange={update} compact={id !== 'expense'} />
+            participantIdsExplicit={input.participantIdsExplicit} onChange={update} compact={id !== 'expense'} />
         </details>
       </div>
     );
@@ -5019,13 +5072,13 @@ function App() {
 
   const exportBudgetStatisticsAsImage = () => {
     if (!activeTrip) return;
-    const paymentLabels = { cash: '현금', card: '카드', transfer: '계좌이체', unassigned: '미지정' };
+    const paymentLabels = EXPENSE_PAYMENT_LABELS;
     const paymentColors = { cash: '#10b981', card: '#2563eb', transfer: '#8b5cf6', unassigned: '#f59e0b' };
     const categoryColors = ['#8b5cf6', '#2563eb', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4', '#64748b'];
-    const categoryStats = categoryBudgetEntries.filter(category => category.spent > 0);
+    const categoryStats = EXPENSE_CATEGORIES.map(category => ({ ...category, spent: statistics.byCategory[category.value] ?? 0 })).filter(category => category.spent > 0);
     const categoryTotalKRW = categoryStats.reduce((sum, category) => sum + category.spent, 0);
-    const paymentStats = Object.entries(paymentLabels).map(([key, label]) => ({ key, label, amount: paymentTotalsKRW[key] || 0 }));
-    const dailyStats = Object.entries(dailyExpenseTotalsKRW).sort(([first], [second]) => Number(first) - Number(second));
+    const paymentStats = Object.entries(paymentLabels).map(([key, label]) => ({ key, label, amount: statistics.byPayment[key] || 0 }));
+    const dailyStats = Object.entries(statistics.byDay).filter(([, amount]) => amount !== null).sort(([first], [second]) => Number(first) - Number(second));
     const exportTextScale = 1.28;
     const categoryRowHeight = 44;
     const analysisPanelHeight = Math.max(500, 150 + Math.max(categoryStats.length, 1) * categoryRowHeight);
@@ -5084,8 +5137,8 @@ function App() {
     ctx.fillStyle = heroGradient;
     ctx.fill();
     drawText('총 지출 · 한화 환산', 74, 215, 14, '#ddd6fe', 800);
-    drawText(formatKRW(totalSpentKRW), 74, 270, 42, '#ffffff', 900);
-    drawText(`일평균 ${formatKRW(averageDailySpendKRW)}`, 76, 310, 14, '#ede9fe', 800);
+    drawText(statisticMoney(statisticsTotal), 74, 270, 42, '#ffffff', 900);
+    drawText(`여행 중 일평균 ${statisticMoney(statistics.averageDailyKRW)} · 1인당 ${statisticMoney(statistics.perPersonKRW)} · 하루 1인당 ${statisticMoney(statistics.dailyPerPersonKRW)}`, 76, 310, 14, '#ede9fe', 800);
     drawText('예산 사용률', 1124, 215, 13, '#ddd6fe', 800, 'right');
     drawText(budgetLimitKRW > 0 ? `${budgetProgress.toFixed(1)}%` : '미설정', 1124, 264, 30, '#ffffff', 900, 'right');
     drawText(`예산 한도 ${formatKRW(budgetLimitKRW)}`, 1124, 300, 13, '#ede9fe', 700, 'right');
@@ -5101,7 +5154,7 @@ function App() {
 
     const kpiItems = [
       ['기록된 지출', `${expenses.length}건`],
-      ['평균 지출', formatKRW(confirmedExpenseCount ? totalSpentKRW / confirmedExpenseCount : 0)],
+      ['평균 지출', formatKRW(statistics.recordedCount ? statistics.totalKRW / statistics.recordedCount : 0)],
       ['가장 큰 카테고리', categoryStats.length ? `${categoryStats.slice().sort((a, b) => b.spent - a.spent)[0].emoji} ${truncate(categoryStats.slice().sort((a, b) => b.spent - a.spent)[0].label, 13)}` : '기록 없음']
     ];
     kpiItems.forEach(([label, value], index) => {
@@ -5186,7 +5239,7 @@ function App() {
       drawText(formatKRW(amount), 1132, y, 11, '#6d28d9', 900, 'right');
     });
     if (dailyStats.length === 0) drawText('아직 기록된 지출이 없습니다.', 600, dailyPanelY + 85, 12, '#94a3b8', 800, 'center');
-    drawText(`${BRAND_NAME_KO} · ${expenseConversionNotice || "저장된 원화 금액을 우선 표시합니다."}`, 600, footerY, 11, '#94a3b8', 700, 'center');
+    drawText(`${BRAND_NAME_KO} · ${statisticsNotice || "저장된 원화 금액을 우선 표시합니다."}`, 600, footerY, 11, '#94a3b8', 700, 'center');
 
     const saveImage = (blob) => {
       if (!blob) return;
@@ -5223,14 +5276,14 @@ function App() {
   };
 
   const renderBudgetStatisticsPanel = () => {
-    const paymentLabels = { cash: '현금', card: '카드', transfer: '계좌이체', unassigned: '미지정' };
+    const paymentLabels = EXPENSE_PAYMENT_LABELS;
     const paymentColors = { cash: '#10b981', card: '#2563eb', transfer: '#8b5cf6', unassigned: '#f59e0b' };
     const categoryColors = ['#8b5cf6', '#2563eb', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4', '#64748b'];
-    const categoryStats = categoryBudgetEntries.filter(category => category.spent > 0);
+    const categoryStats = EXPENSE_CATEGORIES.map(category => ({ ...category, spent: statistics.byCategory[category.value] ?? 0 })).filter(category => category.spent > 0);
     const categoryTotalKRW = categoryStats.reduce((sum, category) => sum + category.spent, 0);
-    const paymentStats = Object.entries(paymentLabels).map(([key, label]) => ({ key, label, amount: paymentTotalsKRW[key] || 0 }));
+    const paymentStats = Object.entries(paymentLabels).map(([key, label]) => ({ key, label, amount: statistics.byPayment[key] || 0 }));
     const paymentTotalKRW = paymentStats.reduce((sum, payment) => sum + payment.amount, 0) || 1;
-    const dailyStats = Object.entries(dailyExpenseTotalsKRW).sort(([first], [second]) => Number(first) - Number(second));
+    const dailyStats = Object.entries(statistics.byDay).filter(([, amount]) => amount !== null).sort(([first], [second]) => Number(first) - Number(second));
     let categoryCursor = 0;
     const categoryGradient = categoryTotalKRW > 0
       ? `conic-gradient(${categoryStats.map((category, index) => {
@@ -5247,13 +5300,13 @@ function App() {
         <button type="button" className="budget-stats-download" onClick={exportBudgetStatisticsAsImage} disabled={!expenses.length} aria-label="지출 통계를 이미지로 저장"><Download size={14} /> 이미지 저장</button>
       </div>
       <div className="budget-stats-hero">
-        <div><span className="budget-stats-hero-label">총 지출 · 한화 환산</span><strong className="budget-stats-hero-total">₩{totalSpentKRW.toLocaleString()}</strong><span className="budget-stats-hero-label">일평균 ₩{averageDailySpendKRW.toLocaleString()}</span></div>
+        <div><span className="budget-stats-hero-label">총 지출 · 한화 환산</span><strong className="budget-stats-hero-total">{statisticMoney(statisticsTotal)}</strong><span className="budget-stats-hero-label">여행 중 일평균 {statisticMoney(statistics.averageDailyKRW)} · 1인당 {statisticMoney(statistics.perPersonKRW)} · 하루 1인당 {statisticMoney(statistics.dailyPerPersonKRW)}</span></div>
         <div className="budget-stats-hero-budget"><span className="budget-stats-hero-label">예산 사용률</span><strong>{budgetLimitKRW > 0 ? `${budgetProgress.toFixed(1)}%` : '미설정'}</strong><span className="budget-stats-hero-label">{budgetBalanceLabel}</span></div>
         {budgetLimitKRW > 0 && <div className="budget-stats-progress"><span style={{ width: `${Math.min(100, budgetProgress)}%` }} /></div>}
       </div>
       <div className="budget-stats-kpi-grid">
         <div className="budget-stats-kpi"><span>기록된 지출</span><strong>{expenses.length}건</strong></div>
-        <div className="budget-stats-kpi"><span>평균 지출</span><strong>₩{Math.round(confirmedExpenseCount ? totalSpentKRW / confirmedExpenseCount : 0).toLocaleString()}</strong></div>
+        <div className="budget-stats-kpi"><span>평균 지출</span><strong>₩{Math.round(statistics.recordedCount ? statistics.totalKRW / statistics.recordedCount : 0).toLocaleString()}</strong></div>
         <div className="budget-stats-kpi"><span>가장 큰 카테고리</span><strong>{topCategory ? `${topCategory.emoji} ${topCategory.label}` : '기록 없음'}</strong></div>
       </div>
       <div className="budget-stats-chart-grid">
@@ -5279,7 +5332,7 @@ function App() {
           {dailyStats.length === 0 ? <div className="budget-stats-empty">아직 기록된 지출이 없습니다.</div> : dailyStats.map(([day, amount]) => <div className="budget-stats-daily-row" key={`day-stat-${day}`}><span>{Number(day) === 0 ? '여행 전 준비' : `${day}일차`}</span><div className="budget-stats-bar"><span style={{ width: `${Math.max(2, (amount / maxDailyAmount) * 100)}%`, background: '#8b5cf6' }} /></div><strong>₩{amount.toLocaleString()}</strong></div>)}
         </div>
       </div>
-      <p style={{ margin: '12px 2px 0', color: '#8b7bb5', fontSize: '9px', fontWeight: '700' }}>{expenseConversionNotice || '저장된 원화 금액을 우선 표시해요.'}</p>
+      <p style={{ margin: '12px 2px 0', color: '#8b7bb5', fontSize: '9px', fontWeight: '700' }}>{statisticsNotice || '저장된 원화 금액을 우선 표시해요.'}</p>
     </div>;
   };
 
@@ -5492,6 +5545,12 @@ function App() {
               <div className="shared-read-only-banner" role="status">
                 <LockKeyhole size={14} aria-hidden="true" />
                 <span>공유 일정 읽기 전용</span>
+                {readOnlySharedTrip?.shareMode === 'collaborative' && (
+                  <button type="button" disabled={isJoiningTrip} onClick={() => {
+                    setJoinTripCode(readOnlySharedTrip.sharedId);
+                    setShowJoinTripModal(true);
+                  }}>공동 편집 참여</button>
+                )}
                 <button type="button" onClick={() => { setReadOnlySharedTrip(null); setActiveTripId(null); setMobileRootTab('trips'); setViewMode('trips'); updateTabSnapshot('trips', { viewMode: 'trips', activeTripId: null }); window.history.replaceState({}, '', window.location.pathname); }}>내 여행으로</button>
               </div>
             )}
@@ -5895,9 +5954,9 @@ function App() {
                                         <div
                                           key={`fav-list-${place.id ?? place.placeId ?? index}`}
                                           onClick={() => {
-                                            if (position) openMemoryPlace({ ...place, ...position, name, address });
+                                            openMemoryPlace({ ...place, name, address });
                                           }}
-                                          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px', backgroundColor: selectedPlace?.name === name ? '#fef2f2' : 'transparent', borderRadius: '12px', cursor: position ? 'pointer' : 'default', border: '1px solid transparent' }}
+                                          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px', backgroundColor: selectedPlace?.name === name ? '#fef2f2' : 'transparent', borderRadius: '12px', cursor: position || getGooglePlaceID(place) ? 'pointer' : 'default', border: '1px solid transparent' }}
                                         >
                                           <div style={{ width: '42px', height: '42px', backgroundColor: 'white', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '21px', border: '1px solid #f3f4f6', flexShrink: 0 }}>{place.emoji || '📍'}</div>
                                           <div style={{ flex: 1, minWidth: 0 }}>
@@ -5910,7 +5969,7 @@ function App() {
                                               <button
                                                 onClick={(e) => {
                                                   e.stopPropagation();
-                                                  startSchedulingSavedPlace({ ...place, ...position, name, loc: address, address });
+                                                  startSchedulingSavedPlace({ ...place, name, loc: address, address });
                                                 }}
                                                 style={{ padding: '8px', backgroundColor: '#eff6ff', border: 'none', color: '#3b82f6', borderRadius: '9px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                                                 type="button"
@@ -6200,7 +6259,8 @@ function App() {
               activeTrip ? (
                 <Suspense fallback={<p role="status">여행 기록을 불러오는 중이에요.</p>}>
                   <LazyTravelMemoryPanel
-                    key={activeTrip.id}
+                    key={JSON.stringify([session?.user?.id, activeTrip.id, isReadOnlyTrip])}
+                    account={session?.user?.id}
                     trip={activeTrip}
                     readOnly={isReadOnlyTrip}
                     savedPlaces={favorites}
@@ -7365,7 +7425,7 @@ function App() {
           <MapPaneErrorBoundary onRetry={() => window.location.reload()}>
             <Suspense fallback={<div className="map-pane-loading-state" role="status" aria-label="지도 화면 불러오는 중"><div className="map-unavailable-spinner" aria-hidden="true" /></div>}>
               <LazyMapPane
-                mapData={{ savedPlaceEntries, userLocation, activeDay, itinerary, reserveItems, searchResult, dayColors }}
+                mapData={{ savedPlaceEntries, userLocation, activeDay, itinerary, reserveItems, searchResult, dayColors, getPoint, routeGroups: mapRouteGroups }}
                 mapView={{ showFullRoute, showAllItineraryMarkers: viewMode === 'itinerary' && !activeDay, pinPlacementEnabled: viewMode === 'itinerary' && pinPlacementEnabled, routeSettings: mapRouteSettings, roadRoutes: mapRoadRoutes, selectedPlace, useFloatingPlacePanel, windowWidth: windowSize.width, sidebarOpen, activeTripId, tripName: activeTrip?.name, isReadOnlyTrip, itineraryDisplayName, itineraryEmoji, itineraryTime }}
                 actions={{
                   onSaveMapImage: saveBlobAsFile,
@@ -7654,6 +7714,7 @@ function App() {
         <Suspense fallback={null}>
           <LazyNearbyOrderPreview
             preview={nearbyOrderPreview}
+            getPoint={getPoint}
             blockedReason={itinerary.some(day => JSON.stringify(day) === nearbyOrderPreview.daySnapshot) ? '' : '일정이 변경되었습니다. 미리보기를 닫고 다시 정렬해주세요.'}
             onApply={applyNearbyOrder}
             onCancel={() => setNearbyOrderPreview(null)}

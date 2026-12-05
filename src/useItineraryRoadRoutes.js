@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
-import { getGoogleRoadRouteResolver, getRouteSegmentCount, resolveRoadRouteGroups } from './itineraryRoutes';
+import { useEffect, useMemo, useState } from 'react';
+import { createAccountRoadRouteResolver, getRouteSegmentCount, resolveRoadRouteGroups } from './itineraryRoutes';
 
-export default function useItineraryRoadRoutes({ groups, settings, isReady }) {
+export default function useItineraryRoadRoutes({ groups, settings, isReady, session }) {
+  const accountID = session?.access_token && session.user?.id;
+  const resolver = useMemo(() => createAccountRoadRouteResolver(accountID), [accountID]);
   const [snapshot, setSnapshot] = useState(null);
   const [retry, setRetry] = useState(0);
   const total = getRouteSegmentCount(groups);
@@ -10,19 +12,19 @@ export default function useItineraryRoadRoutes({ groups, settings, isReady }) {
     : '';
 
   useEffect(() => {
-    if (!isReady || !requestKey) return;
+    if (!isReady || !requestKey || !accountID) return;
     const controller = new AbortController();
     // Schedule only the settled order when users reorder items or change days.
     const timer = setTimeout(async () => {
       try {
-        const resolveRoute = await getGoogleRoadRouteResolver(window.google.maps);
+        const resolveRoute = (origin, destination, mode) => resolver(origin, destination, mode, session);
         if (controller.signal.aborted) return;
         const request = JSON.parse(requestKey);
         const result = await resolveRoadRouteGroups({ ...request, resolveRoute, signal: controller.signal });
-        if (!controller.signal.aborted) setSnapshot({ key: requestKey, retry, ...result });
+        if (!controller.signal.aborted) setSnapshot({ key: requestKey, retry, resolver, ...result });
       } catch (error) {
         if (!controller.signal.aborted && error?.name !== 'AbortError') {
-          setSnapshot({ key: requestKey, retry, segments: [], failures: [], warnings: [], error: 'unavailable' });
+          setSnapshot({ key: requestKey, retry, resolver, segments: [], failures: [], warnings: [], error: 'unavailable' });
         }
       }
     }, 300);
@@ -30,15 +32,16 @@ export default function useItineraryRoadRoutes({ groups, settings, isReady }) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [isReady, requestKey, retry]);
+  }, [isReady, requestKey, retry, accountID, resolver, session]);
 
-  const current = snapshot?.key === requestKey && snapshot?.retry === retry ? snapshot : null;
+  const current = snapshot?.resolver === resolver && snapshot.key === requestKey && snapshot.retry === retry ? snapshot : null;
+  const guest = Boolean(requestKey && !accountID);
   return {
     segments: current?.segments || [],
     failures: current?.failures || [],
     warnings: current?.warnings || [],
-    error: current?.error || null,
-    status: !requestKey || !isReady ? 'idle' : !current ? 'loading' : current.error ? 'error' : 'ready',
+    error: guest ? 'login' : current?.error || null,
+    status: guest ? 'error' : !requestKey || !isReady ? 'idle' : !current ? 'loading' : current.error ? 'error' : 'ready',
     total,
     requestKey,
     retry,

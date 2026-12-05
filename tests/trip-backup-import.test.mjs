@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MAX_BACKUP_BYTES, planTripRestore, readTripBackup } from '../src/tripBackupImport.js';
+
+const base = { id: 'trip', name: '여행', itinerary: [{ day: 1, items: [] }] };
+test('same backup opens original, edited import or requests explicit restoration after deletion', async () => {
+  const file = new Blob([JSON.stringify({ ...base, sharedManagementToken: 'excluded', sharedId: 'excluded' })]);
+  const { data, digest } = await readTripBackup(file);
+  assert.deepEqual(data, base);
+  assert.equal(digest.length, 64);
+  assert.deepEqual(planTripRestore(data, digest, [], null), { kind: 'new', id: 'trip' });
+  assert.deepEqual(planTripRestore(data, digest, [base], null), { kind: 'existing', id: 'trip' });
+  const edited = { ...base, name: '편집' };
+  assert.deepEqual(planTripRestore(data, digest, [edited], null), { kind: 'conflict' });
+  assert.deepEqual(planTripRestore(data, digest, [edited], 'trip'), { kind: 'existing', id: 'trip' });
+  assert.deepEqual(planTripRestore(data, digest, [], 'trip'), { kind: 'deleted' });
+});
+test('rejects oversized and malformed backups before any write', async () => {
+  await assert.rejects(readTripBackup({ size: MAX_BACKUP_BYTES + 1 }), /20 MiB/);
+  await assert.rejects(readTripBackup(new Blob([JSON.stringify({ ...base, expenses: {} })])), /목록/);
+});
+test('preserves legacy reference types and assigns the same missing item IDs as iOS', async () => {
+  const backup = { ...base, id: 7, startDate: '2026-12-01', itinerary: [
+    { day: '1일차', items: [{ name: '역' }, { id: 1, name: '공원' }] },
+    { day: '2일차', items: [{ id: '1', name: '식당' }] }
+  ] };
+  const { digest, data } = await readTripBackup(new Blob([JSON.stringify(backup)]));
+  assert.equal(data.id, '7');
+  assert.equal(data.endDate, '2026-12-02');
+  assert.equal(data.itinerary[0].items[0].id, 'import-' + digest + '-day-1-item-0');
+  assert.equal(data.itinerary[1].day, 2);
+  assert.equal(data.itinerary[0].items[1].id, 1);
+  assert.equal(data.itinerary[1].items[0].id, '1');
+  backup.reserveItems = [{ id: '1', name: '중복' }];
+  await assert.rejects(readTripBackup(new Blob([JSON.stringify(backup)])), /중복/);
+});

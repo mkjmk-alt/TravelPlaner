@@ -9,6 +9,7 @@ let MapRouteOptions;
 let RouteViewOptions;
 let ItineraryRouteSettings;
 let RouteFeedback;
+let useItineraryRoadRoutes;
 const findInputs = element => {
   if (!React.isValidElement(element)) return [];
   if (element.type === 'input') return [element];
@@ -18,8 +19,23 @@ const findInputs = element => {
 before(async () => {
   server = await createServer({ configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } });
   ({ MapRouteOptions, RouteViewOptions, RouteFeedback, default: ItineraryRouteSettings } = await server.ssrLoadModule('/src/MapRouteSettings.jsx'));
+  ({ default: useItineraryRoadRoutes } = await server.ssrLoadModule('/src/useItineraryRoadRoutes.js'));
 });
 after(async () => server?.close());
+
+test('the road settings show straight fallback and login guidance to a guest', () => {
+  function GuestRouteFeedback() {
+    const settings = { mode: 'road', travelMode: 'WALKING' };
+    const groups = [{ id: 'day-1', points: [{ lat: 0, lng: 0 }, { lat: 1, lng: 1 }] }];
+    const routeState = useItineraryRoadRoutes({ groups, settings, isReady: true, session: null });
+    assert.deepEqual(routeState.segments, []);
+    return React.createElement(RouteFeedback, { settings, routeState });
+  }
+  const markup = renderToStaticMarkup(React.createElement(GuestRouteFeedback));
+  assert.match(markup, /로그인하면 실제 길/);
+  assert.match(markup, /직선으로 연결합니다/);
+  assert.doesNotMatch(markup, /다시 시도/);
+});
 
 test('switches connection modes while retaining the saved transport choice', () => {
   const changes = [];

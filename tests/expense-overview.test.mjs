@@ -85,18 +85,19 @@ test('captures usable budget rates and keeps a partial snapshot independent of l
 test('compares recorded KRW on the same basis across trips and separates prep from the daily average', () => {
   const { summarizeTripExpenses } = overview;
   const trip = {
+    settlementParticipants: [{ id: 'other', name: '친구' }],
     startDate: '2026-03-07', endDate: '2026-03-09',
     budgetSettings: { budgetExchangeRates: { rates: { JPY: 1, USD: 2 } } },
     expenses: [
-      { amount: 100, currency: 'JPY', amountKRW: 905, category: 'stay', day: '0' },
+      { amount: 100, currency: 'JPY', amountKRW: 905, paymentMethod: 'card', category: 'stay', day: '0' },
       { amount: '1.005', currency: 'USD', exchangeRate: 100, category: 'food', day: 1 },
       { amount: 200, category: 'unknown', day: 3 },
       { amount: 500, currency: 'JPY', category: 'shopping', day: 2 }
     ]
   };
   assert.deepEqual(summarizeTripExpenses(trip), {
-    totalKRW: 1206, averageDailyKRW: 100, dayCount: 3, recordedCount: 3, excludedCount: 1,
-    byDay: { 0: 905, 1: 101, 3: 200 }, byCategory: { lodging: 905, food: 101, other: 200 }
+    totalKRW: 1206, averageDailyKRW: 100, people: 2, perPersonKRW: 603, dailyPerPersonKRW: 50, dayCount: 3, recordedCount: 3, excludedCount: 1,
+    byPayment: { card: 905, unassigned: 301 }, byDay: { 0: 905, 1: 101, 2: null, 3: 200 }, byCategory: { lodging: 905, food: 101, other: 200, shopping: null }
   });
   assert.equal(summarizeTripExpenses({ itinerary: [{ day: 'Day 1' }, { day: 'Day 3' }], expenses: [{ amount: 90 }] }).averageDailyKRW, 30);
   assert.equal(summarizeTripExpenses({}).averageDailyKRW, null);

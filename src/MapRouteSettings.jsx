@@ -54,10 +54,16 @@ export function RouteFeedback({ routeState, settings, onChange, isReserve, hasSe
     ? `일정 순서대로 ${total}개 구간의 길을 찾고 있어요.`
     : status === 'idle' && total > 0
     ? '지도가 준비되면 선택한 실제 길을 표시합니다.'
+    : error === 'login'
+    ? '로그인하면 실제 길을 계산할 수 있어요. 지금은 직선으로 연결합니다.'
+    : error === 'account-limit'
+    ? '이번 달 도로 경로 한도를 모두 사용했어요. 나머지 구간은 직선으로 연결합니다.'
+    : error === 'service-limit'
+    ? '서비스의 도로 경로 한도에 도달했어요. 나머지 구간은 직선으로 연결합니다.'
     : error
-    ? '실제 길을 불러오지 못했습니다. 다시 시도하거나 직선 연결로 확인해주세요.'
+    ? '실제 길을 불러오지 못한 구간은 직선으로 연결합니다.'
     : failures.length
-    ? `${failures.length}개 구간은 길을 찾지 못해 연결하지 않았어요.`
+    ? `${failures.length}개 구간은 길을 찾지 못해 직선으로 연결했어요.`
     : !total
     ? isReserve ? '예비 목록에는 연결 경로를 표시하지 않습니다.'
       : !hasSelectedDay && !showFullRoute ? '일차 제목을 선택하거나 표시 범위를 전체 일정으로 변경해주세요.'
@@ -69,7 +75,7 @@ export function RouteFeedback({ routeState, settings, onChange, isReserve, hasSe
       {warnings.length > 0 && <ul className="map-route-warnings">{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
       {(error || failures.length > 0) && (
         <div className="map-route-feedback-actions">
-          <button type="button" onClick={onRetry}>다시 시도</button>
+          {!['login', 'account-limit', 'service-limit'].includes(error) && <button type="button" onClick={onRetry}>다시 시도</button>}
           <button type="button" onClick={() => onChange({ ...settings, mode: 'straight' })}>직선 연결</button>
           {showConfirm && <button type="button" className="map-route-feedback-confirm" onClick={onConfirm}>확인</button>}
         </div>
@@ -137,7 +143,7 @@ export default function ItineraryRouteSettings({ settings, onChange, routeState,
     total: routeState.total,
     failures: routeState.failures,
     warnings: routeState.warnings,
-    error: Boolean(routeState.error),
+    error: routeState.error,
     mode: settings.mode,
     travelMode: settings.travelMode,
     isReserve

@@ -1,9 +1,10 @@
 import { useId, useMemo, useState } from 'react';
-import { EXPENSE_CATEGORIES, summarizeTripExpenses } from './expenseOverview.js';
+import { EXPENSE_CATEGORIES, EXPENSE_PAYMENT_LABELS, summarizeTripExpenses } from './expenseOverview.js';
 import './expense-parity.css';
 
 const krw = new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW' });
 const formatAmount = amount => amount === null ? '—' : krw.format(amount);
+const groupAmount = (group, key) => Object.hasOwn(group, key) ? group[key] : 0;
 const hasOnlyUnknownAmounts = summary => summary.recordedCount === 0 && summary.excludedCount > 0;
 
 function TripPicker({ label, trip, otherTrip, options, onChange }) {
@@ -76,19 +77,22 @@ export function ExpenseComparison({ trips = [], activeTripId } = {}) {
   const dailyRows = days.map(day => ({
     key: day,
     label: day === 0 ? '여행 전 준비' : `${day}일차`,
-    amounts: amountsFor(summary => day <= summary.dayCount ? summary.byDay[day] ?? 0 : null)
+    amounts: amountsFor(summary => day <= summary.dayCount ? groupAmount(summary.byDay, day) : null)
   }));
+  const paymentRows = Object.entries(EXPENSE_PAYMENT_LABELS)
+    .filter(([key]) => summaries.some(summary => Object.hasOwn(summary.byPayment, key)))
+    .map(([key, label]) => ({ key, label, amounts: amountsFor(summary => groupAmount(summary.byPayment, key)) }));
   const categoryRows = EXPENSE_CATEGORIES.filter(({ value }) => summaries.some(summary => Object.hasOwn(summary.byCategory, value)))
     .map(({ value, label, emoji }) => ({
       key: value,
       label: <><span aria-hidden="true">{emoji} </span>{label}</>,
-      amounts: amountsFor(summary => summary.byCategory[value] ?? 0)
+      amounts: amountsFor(summary => groupAmount(summary.byCategory, value))
     }));
 
   return (
     <section className="expense-comparison" aria-labelledby={titleId}>
       <h3 id={titleId}>여행별 지출 비교</h3>
-      <p id={explanationId}>저장된 원화 환산액 기준이에요. 여행 전 준비 지출은 총 지출에 포함되며 일평균에서 제외돼요.</p>
+      <p id={explanationId}>저장된 원화 환산액 기준이에요. 일평균은 여행 전 준비 지출을 제외하고, 1인당 금액은 각 여행의 정산 인원으로 나눠요.</p>
 
       <div className="expense-comparison__pickers">
         <TripPicker label="첫 번째 여행" trip={first} otherTrip={second} options={options}
@@ -105,7 +109,7 @@ export function ExpenseComparison({ trips = [], activeTripId } = {}) {
             {selectedTrips.map(({ id, name }, index) => (
               <th scope="col" key={id}>
                 {name}
-                <small>{summaries[index].dayCount > 0 ? `${summaries[index].dayCount}일` : '기간 미정'}</small>
+                <small>{summaries[index].dayCount > 0 ? `${summaries[index].dayCount}일` : '기간 미정'} · {summaries[index].people}명</small>
               </th>
             ))}
           </tr>
@@ -113,9 +117,12 @@ export function ExpenseComparison({ trips = [], activeTripId } = {}) {
         <tbody className="expense-comparison__summary">
           <tr><th scope="row">총 지출</th>{amountsFor(summary => summary.totalKRW).map((amount, index) => <td key={index}>{formatAmount(amount)}</td>)}</tr>
           <tr><th scope="row">여행 중 일평균</th>{amountsFor(summary => summary.averageDailyKRW).map((amount, index) => <td key={index}>{formatAmount(amount)}</td>)}</tr>
+          <tr><th scope="row">1인당</th>{amountsFor(summary => summary.perPersonKRW).map((amount, index) => <td key={index}>{formatAmount(amount)}</td>)}</tr>
+          <tr><th scope="row">하루 1인당</th>{amountsFor(summary => summary.dailyPerPersonKRW).map((amount, index) => <td key={index}>{formatAmount(amount)}</td>)}</tr>
         </tbody>
         <ComparisonRows title="일차별 지출" rows={dailyRows} />
         <ComparisonRows title="카테고리별 지출" rows={categoryRows} />
+        <ComparisonRows title="결제 수단별 지출" rows={paymentRows} />
       </table>
 
       {selectedTrips.map(({ id, name }, index) => {

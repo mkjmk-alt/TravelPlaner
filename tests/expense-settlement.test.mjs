@@ -94,3 +94,15 @@ test('allocates remainder won deterministically while preserving the expense tot
   assert.deepEqual(result.people.map(person => person.shareKRW), [334, 334, 333]);
   assert.equal(result.totalKRW, 1001);
 });
+
+test('an explicit payer exclusion survives normalization, payer changes and settlement', () => {
+  const participants = [{ id: 'friend', name: '친구' }];
+  const row = { payerId: 'self', participantIds: ['friend'], participantIdsExplicit: true, amountKRW: 17 };
+  assert.deepEqual(normalizeExpenseParticipants(row, participants).participantIds, ['friend']);
+  assert.deepEqual(createExpensePayerSelection('self', ['friend'], true).participantIds, ['friend']);
+  assert.deepEqual(calculateSettlement([row], participants).transfers, [
+    { fromId: 'friend', toId: 'self', amountKRW: 17 }
+  ]);
+  assert.deepEqual(normalizeExpenseParticipants({ ...row, participantIdsExplicit: false }, participants).participantIds, ['friend', 'self']);
+  assert.deepEqual(normalizeExpenseParticipants({ ...row, participantIds: ['removed'] }, participants).participantIds, ['self']);
+});

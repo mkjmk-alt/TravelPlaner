@@ -12,7 +12,7 @@ const reasons = {
   'already-nearby': '이미 가까운 순서로 배치되어 있습니다.'
 };
 
-export function NearbyOrderPreviewContent({ preview, blockedReason = '', onApply, onCancel, titleId }) {
+export function NearbyOrderPreviewContent({ preview, getPoint = getRoutePoint, blockedReason = '', onApply, onCancel, titleId }) {
   const canApply = preview.changed && !blockedReason;
   return (
     <section className="nearby-order-content">
@@ -32,7 +32,7 @@ export function NearbyOrderPreviewContent({ preview, blockedReason = '', onApply
         <ol className="nearby-order-list" aria-label="정렬 후 방문 순서">
           {preview.items.map((item, index) => {
             const previousIndex = preview.originalIndices?.[index] ?? preview.originalItems.indexOf(item);
-            const hasLocation = Boolean(getRoutePoint(item));
+            const hasLocation = Boolean(getPoint(item));
             const isMeal = getItineraryItemCategory(item) === 'meal';
             return <li key={`${item.id || 'item'}-${index}`}>
               <span className="nearby-order-number">{index + 1}</span>

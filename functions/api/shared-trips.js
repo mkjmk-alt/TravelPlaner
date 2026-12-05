@@ -77,7 +77,7 @@ const readTripData = async (request) => {
     if (!body?.trip_data || typeof body.trip_data !== "object" || Array.isArray(body.trip_data)) {
       return { error: jsonResponse({ error: { message: "올바른 공유 일정 데이터가 필요합니다." } }, 400) };
     }
-    return { tripData: body.trip_data };
+    return { tripData: body.trip_data, expectedUpdatedAt: body.expected_updated_at };
   } catch {
     return { error: jsonResponse({ error: { message: "요청 본문이 올바른 JSON이 아닙니다." } }, 400) };
   }
@@ -190,18 +190,39 @@ export async function onRequestPatch({ request, env }) {
   const id = getTripId(request);
   if (!id) return jsonResponse({ error: { message: "올바른 공유 코드가 필요합니다." } }, 400);
 
-  const { tripData, error: bodyError } = await readTripData(request);
+  const { tripData, expectedUpdatedAt, error: bodyError } = await readTripData(request);
   if (bodyError) return bodyError;
+  if (tripData.shareMode === "readOnly") {
+    return jsonResponse({ error: { message: "읽기 전용 일정은 수정할 수 없습니다." } }, 403);
+  }
+  if (expectedUpdatedAt !== undefined && (
+    typeof expectedUpdatedAt !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expectedUpdatedAt) ||
+    !Number.isFinite(Date.parse(expectedUpdatedAt))
+  )) {
+    return jsonResponse({ error: { message: "공유 일정의 저장 시각을 확인해주세요." } }, 400);
+  }
 
   try {
-    const trip = await parseTripResponse(await fetch(getTripRestUrl(supabaseUrl, id), {
+    const url = getTripRestUrl(supabaseUrl, id);
+    // Check the stored row in the write itself, even when the caller omits the marker.
+    url.searchParams.set("or", "(trip_data->>shareMode.is.null,trip_data->>shareMode.neq.readOnly)");
+    if (expectedUpdatedAt) url.searchParams.set("updated_at", `eq.${expectedUpdatedAt}`);
+    const previousTime = expectedUpdatedAt ? Date.parse(expectedUpdatedAt) : 0;
+    const trip = await parseTripResponse(await fetch(url, {
       method: "PATCH",
       headers: {
         ...getServiceHeaders(adminKey),
         prefer: "return=representation"
       },
-      body: JSON.stringify({ trip_data: tripData })
+      body: JSON.stringify({
+        trip_data: tripData,
+        updated_at: new Date(Math.max(Date.now(), previousTime + 1)).toISOString()
+      })
     }));
+    if (!trip && expectedUpdatedAt) {
+      return jsonResponse({ error: { message: "공유 일정이 변경되었어요. 최신 일정을 다시 열어주세요." } }, 409);
+    }
     if (!trip) return jsonResponse({ error: { message: "공유 일정을 찾을 수 없습니다." } }, 404);
     return jsonResponse({ trip });
   } catch (error) {

@@ -23,13 +23,13 @@ export const normalizeSettlementParticipants = (participants = []) => {
   return normalized;
 };
 
-export const createExpensePayerSelection = (payerId, participantIds = []) => {
+export const createExpensePayerSelection = (payerId, participantIds = [], explicit = false) => {
   const safePayerId = String(payerId || '').trim() || DEFAULT_SETTLEMENT_PARTICIPANT.id;
   const sourceIds = Array.isArray(participantIds) ? participantIds : [];
   const uniqueIds = Array.from(new Set(sourceIds
     .map(id => String(id || '').trim())
     .filter(Boolean)));
-  if (!uniqueIds.includes(safePayerId)) uniqueIds.push(safePayerId);
+  if (!uniqueIds.length || (!explicit && !uniqueIds.includes(safePayerId))) uniqueIds.push(safePayerId);
   return { payerId: safePayerId, participantIds: uniqueIds };
 };
 
@@ -59,7 +59,7 @@ export const normalizeExpenseParticipants = (expense = {}, participants = []) =>
     .filter(id => knownIds.has(id))));
 
   if (participantIds.length === 0) return { payerId, participantIds: [payerId] };
-  if (!participantIds.includes(payerId)) participantIds.push(payerId);
+  if (expense?.participantIdsExplicit !== true && !participantIds.includes(payerId)) participantIds.push(payerId);
   return { payerId, participantIds };
 };
 

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import ReservationAttachments from './ReservationAttachments';
 import { ChevronDown, ChevronUp, Edit2, MoreHorizontal, Navigation, Trash2, X } from 'lucide-react';
 
 export default function ItineraryRowMenu({ name, ...actions }) {
@@ -18,7 +19,7 @@ export default function ItineraryRowMenu({ name, ...actions }) {
   );
 }
 
-function ItineraryRowMenuDialog({ name, trigger, onClose, onEdit, onMoveUp, onMoveDown, onNavigate, onDelete, dayMove }) {
+function ItineraryRowMenuDialog({ name, trigger, onClose, onEdit, onMoveUp, onMoveDown, onNavigate, onDelete, dayMove, mediaOwner }) {
   const dialog = useRef(null);
   const titleId = useId();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -58,6 +59,7 @@ function ItineraryRowMenuDialog({ name, trigger, onClose, onEdit, onMoveUp, onMo
         ) : (
           <>
             {onEdit && <button type="button" onClick={() => run(onEdit)}><Edit2 size={16} aria-hidden="true" />일정 편집</button>}
+            {mediaOwner && <ReservationAttachments key={JSON.stringify(mediaOwner)} {...mediaOwner} />}
             {(onEdit || dayMove) && <>
               <button type="button" disabled={!onMoveUp} onClick={() => run(onMoveUp)}><ChevronUp size={16} aria-hidden="true" />위로 이동</button>
               <button type="button" disabled={!onMoveDown} onClick={() => run(onMoveDown)}><ChevronDown size={16} aria-hidden="true" />아래로 이동</button>

@@ -22,9 +22,9 @@ const hasValidTime = item => /^([01]\d|2[0-3]):[0-5]\d$/.test(item.time || '');
 export const isRouteOrderFixed = item => item?.routeOrderFixed === true;
 
 // Keep the start and unknown-location slots. Fixed stops and meals divide the day into blocks.
-export const createNearbyOrderPreview = day => {
+export const createNearbyOrderPreview = (day, getPoint = getRoutePoint) => {
   const originalItems = [...(day?.items || [])];
-  const stops = originalItems.map((item, index) => ({ item, index, point: getRoutePoint(item) }));
+  const stops = originalItems.map((item, index) => ({ item, index, point: getPoint(item) }));
   const located = stops.filter(stop => stop.point);
   const preview = {
     day: day?.day,

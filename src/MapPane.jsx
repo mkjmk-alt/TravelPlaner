@@ -3,7 +3,7 @@ import PlaceBusinessDetails from './PlaceBusinessDetails.jsx';
 import { GoogleMap, useJsApiLoader, OverlayViewF, InfoWindow, Polyline } from '@react-google-maps/api';
 import { AlertCircle, Heart, LocateFixed, MapPin, Menu, PlusCircle } from 'lucide-react';
 import { getMapAvailability } from './mapAvailability';
-import { buildItineraryRouteGroups, getRoutePoint, normalizeRouteSettings } from './itineraryRoutes';
+import { getDisplayedRoutes, getRoutePoint, normalizeRouteSettings } from './itineraryRoutes';
 import MapSnapshotControl from './MapSnapshotControl';
 
 const HK_CENTER = { lat: 22.2891, lng: 114.1924 };
@@ -105,17 +105,15 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
     id: 'google-map-script',
     googleMapsApiKey: apiKey,
     libraries: MAP_LIBRARIES,
-    language: 'ko',
-    region: 'KR'
+    language: 'ko'
   });
   const mapAvailability = getMapAvailability({ apiKey, isLoaded, loadError });
   const routeSettings = normalizeRouteSettings(mapView.routeSettings);
   const showAllMarkers = showFullRoute || showAllItineraryMarkers;
-  const routeGroups = useMemo(() => buildItineraryRouteGroups({ itinerary, activeDay, showFullRoute }), [itinerary, activeDay, showFullRoute]);
+  const { getPoint = getRoutePoint, routeGroups = [] } = mapData;
+  const selectedPosition = getPoint(selectedPlace);
   const roadRoutes = mapView.roadRoutes || { segments: [], status: 'idle' };
-  const displayedRoutes = routeSettings.mode === 'road'
-    ? roadRoutes.segments
-    : routeGroups.filter(group => group.points.length > 1).map(group => ({ ...group, path: group.points }));
+  const displayedRoutes = getDisplayedRoutes(routeGroups, routeSettings.mode, roadRoutes.segments);
   const selectItineraryPlace = (day, item) => {
     if (onEditItineraryPlace) onEditItineraryPlace(day, item);
     else onSelectedPlaceChange(item);
@@ -123,7 +121,7 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
   const routeColor = group => group.kind === 'bridge' ? '#94a3b8' : showFullRoute ? dayColors[group.colorIndex % dayColors.length] || '#3b82f6' : '#3b82f6';
   const snapshotMapRef = useRef(null);
   const hasSnapshotPlaces = routeGroups.some(group => group.points.length > 0)
-    || (!showFullRoute && activeDay === 'reserve' && reserveItems.some(item => getRoutePoint(item)));
+    || (!showFullRoute && activeDay === 'reserve' && reserveItems.some(item => getPoint(item)));
 
   return (
     mapAvailability.mapAvailable ? (
@@ -185,7 +183,7 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
               key={`fav-${place.id ?? place.placeId ?? index}`}
               position={position}
               ariaLabel={`저장 장소 ${name}`}
-              onClick={() => onSelectedPlaceChange({ ...place, ...position, name, loc: address })}
+              onClick={() => onSelectedPlaceChange({ ...place, name, loc: address })}
               icon={{
                 url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(`
                   <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -273,11 +271,11 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
                 const targetDay = parseDay(activeDay);
                 const dayPlan = (itinerary || []).find(d => parseDay(d.day) === targetDay);
                 return (dayPlan?.items || [])
-                  .map((item, idx) => ({ item, idx })).filter(({ item }) => getRoutePoint(item))
-                  .map(({ item, idx }) => (
+                  .map((item, idx) => ({ item, idx, position: getPoint(item) })).filter(({ position }) => position)
+                  .map(({ item, idx, position }) => (
                   <CustomMapMarker
                     key={`itin-mark-${activeDay}-${item.id}`}
-                    position={{ lat: Number(item.lat), lng: Number(item.lng) }}
+                    position={position}
                     label={{ text: `${idx + 1}`, color: 'white', fontSize: '14px', fontWeight: '900' }}
                     onClick={() => selectItineraryPlace(dayPlan.day, item)}
                     icon={{
@@ -298,11 +296,11 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
           {!showFullRoute && activeDay === 'reserve' && (
             <React.Fragment key="markers-reserve">
               {reserveItems
-                .map((item, idx) => ({ item, idx })).filter(({ item }) => getRoutePoint(item))
-                .map(({ item, idx }) => (
+                .map((item, idx) => ({ item, idx, position: getPoint(item) })).filter(({ position }) => position)
+                .map(({ item, idx, position }) => (
                   <CustomMapMarker
                     key={`reserve-mark-${item.id}`}
-                    position={{ lat: Number(item.lat), lng: Number(item.lng) }}
+                    position={position}
                     label={{ text: `${idx + 1}`, color: 'white', fontSize: '14px', fontWeight: '900' }}
                     onClick={() => onSelectedPlaceChange(item)}
                     icon={{
@@ -321,11 +319,11 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
           {showAllMarkers && itinerary.map((day, dIdx) => (
             <React.Fragment key={`markers-full-${dIdx}`}>
               {(day.items || [])
-                .map((item, idx) => ({ item, idx })).filter(({ item }) => getRoutePoint(item))
-                .map(({ item, idx }) => (
+                .map((item, idx) => ({ item, idx, position: getPoint(item) })).filter(({ position }) => position)
+                .map(({ item, idx, position }) => (
                   <CustomMapMarker
                     key={`full-itin-mark-${dIdx}-${item.id}`}
-                    position={{ lat: Number(item.lat), lng: Number(item.lng) }}
+                    position={position}
                     label={{ text: `${day.day}-${idx + 1}`, color: 'white', fontSize: '11px', fontWeight: '800' }}
                     onClick={() => selectItineraryPlace(day.day, item)}
                     icon={{
@@ -362,8 +360,8 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
           )}
 
           {/* Selected Place InfoWindow */}
-          {!useFloatingPlacePanel && selectedPlace && windowWidth >= 768 && (
-            <InfoWindow position={{ lat: selectedPlace.lat, lng: selectedPlace.lng }} options={{ disableAutoPan: true }} onCloseClick={() => onSelectedPlaceChange(null)}>
+          {!useFloatingPlacePanel && selectedPosition && windowWidth >= 768 && (
+            <InfoWindow position={selectedPosition} options={{ disableAutoPan: true }} onCloseClick={() => onSelectedPlaceChange(null)}>
               <div className="place-info-window-content" style={{ padding: window.innerWidth < 768 ? '8px 12px' : '20px', minWidth: window.innerWidth < 768 ? '250px' : '300px', maxWidth: '340px', fontFamily: '"Inter", "Roboto", sans-serif' }}>
                 {/* TOP SECTION: Place Info & Favorite */}
                 <div style={{ display: 'flex', alignItems: 'flex-start', gap: window.innerWidth < 768 ? '10px' : '16px', marginBottom: window.innerWidth < 768 ? '8px' : '16px' }}>
