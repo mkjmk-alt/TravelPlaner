@@ -27,7 +27,15 @@ public final class TravelMediaStore {
         let fileName = "\(UUID().uuidString).\(ext)"
         let destination = directory.appendingPathComponent(fileName, isDirectory: false)
         let temporary = directory.appendingPathComponent(".\(UUID().uuidString).tmp", isDirectory: false)
+        #if os(iOS)
+        var privateRoot = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try privateRoot.setResourceValues(values)
+        try data.write(to: temporary, options: [.atomic, .completeFileProtection])
+        #else
         try data.write(to: temporary, options: [.atomic])
+        #endif
         do { try FileManager.default.moveItem(at: temporary, to: destination) }
         catch { try? FileManager.default.removeItem(at: temporary); throw error }
         return TravelMediaReference(tripID: tripID, fileName: fileName, byteCount: data.count)
@@ -58,20 +66,22 @@ public final class TravelMediaStore {
     }
 
     private func safeURL(_ reference: TravelMediaReference) throws -> URL {
-        guard reference.tripID.isEmpty == false, reference.fileName.range(of: "^[A-Za-z0-9-]+\\.(jpg|jpeg|png)$", options: .regularExpression) != nil else { throw BackupError.invalid("잘못된 사진 참조입니다.") }
+        guard reference.tripID.isEmpty == false, reference.fileName.range(of: "^[A-Za-z0-9-]+\\.(jpg|jpeg|png|gif|webp)$", options: .regularExpression) != nil else { throw BackupError.invalid("잘못된 사진 참조입니다.") }
         let directory = tripDirectory(reference.tripID)
         let candidate = directory.appendingPathComponent(reference.fileName).standardizedFileURL
         guard candidate.path.hasPrefix(directory.standardizedFileURL.path + "/") else { throw BackupError.invalid("사진 경로가 저장소 밖을 가리킵니다.") }
         return candidate
     }
 
-    private static func imageExtension(data: Data, requested: String?) throws -> String {
+    static func imageExtension(data: Data, requested: String?) throws -> String {
         if data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { return "png" }
         if data.starts(with: [0xff, 0xd8, 0xff]) { return requested?.lowercased() == "jpeg" ? "jpeg" : "jpg" }
-        throw BackupError.invalid("PNG 또는 JPEG 사진만 저장할 수 있습니다.")
+        if data.starts(with: Data("GIF87a".utf8)) || data.starts(with: Data("GIF89a".utf8)) { return "gif" }
+        if data.starts(with: Data("RIFF".utf8)), data.dropFirst(8).starts(with: Data("WEBP".utf8)) { return "webp" }
+        throw BackupError.invalid("지원하지 않는 앨범 사진 형식입니다.")
     }
 
     private static func isSupportedImage(_ data: Data) -> Bool {
-        data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) || data.starts(with: [0xff, 0xd8, 0xff])
+        (try? imageExtension(data: data, requested: nil)) != nil
     }
 }

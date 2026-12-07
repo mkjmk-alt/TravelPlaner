@@ -1,82 +1,303 @@
 import XCTest
 
 final class MemoryPrepUITests: XCTestCase {
-    func testMoreRoutesExposeMemoryPreparationAndDetails() {
-        let app = XCUIApplication()
-        app.launch()
+    @discardableResult
+    private func createTrip(in app: XCUIApplication, namePrefix: String) -> String {
         app.tabBars.buttons["내 여행"].tap()
-        if !app.buttons["newTripButton"].exists {
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+        let createButton = app.buttons["newTripButton"]
+        for _ in 0..<12 {
+            if createButton.exists && createButton.isHittable { break }
+            app.swipeUp()
         }
-        XCTAssertTrue(app.buttons["newTripButton"].waitForExistence(timeout: 5))
-        app.buttons["newTripButton"].tap()
-        let name = "Memory QA-\(UUID().uuidString.prefix(6))"
+        XCTAssertTrue(createButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(createButton.isHittable)
+        createButton.tap()
+        let name = "\(namePrefix)-\(UUID().uuidString.prefix(6))"
         let nameField = app.textFields["tripNameField"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         nameField.tap(); nameField.typeText(name)
         app.buttons["saveTripButton"].tap()
-        XCTAssertTrue(app.buttons["editTripButton"].waitForExistence(timeout: 5))
+        return name
+    }
+
+    private func tapWhenVisible(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<12 {
+            if element.exists && element.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.isHittable)
+        element.tap()
+    }
+
+    func testRootTabsUseJournalInsteadOfMapTab() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+
+        let tabs = app.tabBars.buttons
+        for title in ["내 여행", "저장", "예산·지출", "추억", "더보기"] {
+            XCTAssertTrue(tabs[title].waitForExistence(timeout: 5), "Missing root tab: \(title)")
+        }
+        XCTAssertEqual(tabs.count, 5)
+        XCTAssertFalse(tabs["지도"].exists)
+
+        createTrip(in: app, namePrefix: "Tab Header QA")
+
+        tabs["예산·지출"].tap()
+        XCTAssertTrue(app.staticTexts["예산·지출"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.navigationBars.count, 0)
+        for (buttonID, title) in [("expenseStatistics", "지출 통계"), ("openSettlement", "함께 정산")] {
+            tapWhenVisible(app.buttons[buttonID], in: app)
+            let navigation = app.navigationBars[title]
+            XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+            navigation.buttons.firstMatch.tap()
+            XCTAssertTrue(app.buttons[buttonID].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.navigationBars.count, 0)
+        }
+
+        tabs["추억"].tap()
+        XCTAssertTrue(app.staticTexts["여행일기"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.navigationBars.count, 0)
+        tapWhenVisible(app.buttons["memory-open-composer"], in: app)
+        XCTAssertTrue(app.navigationBars["추억 남기기"].waitForExistence(timeout: 5))
+        app.buttons["memory-edit-cancel"].tap()
+
+        tabs["저장"].tap()
+        XCTAssertTrue(app.staticTexts["저장"].firstMatch.exists)
+        XCTAssertEqual(app.navigationBars.count, 0)
+        app.buttons["savedPlaceAddManual"].tap()
+        XCTAssertTrue(app.navigationBars["장소 저장"].waitForExistence(timeout: 5))
+        let place = "Header QA-\(UUID().uuidString.prefix(6))"
+        let name = app.textFields["savedPlaceName"]
+        name.tap()
+        name.typeText(place)
+        app.buttons["savedPlaceSave"].tap()
+        let search = app.textFields["savedPlaceSearch"]
+        search.tap()
+        search.typeText(place)
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-row-")).firstMatch.tap()
+        let detail = app.navigationBars["장소 상세"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        detail.buttons.firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.navigationBars.count, 0)
+    }
+
+    func testLodgingEditorAndDailyItinerary() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let tripName = createTrip(in: app, namePrefix: "Stay QA")
+        app.tabBars.buttons["더보기"].tap()
+        tapWhenVisible(app.buttons["native-more-features-toggle"], in: app)
+        tapWhenVisible(app.buttons["항공·숙소 정보"], in: app)
+        func tapLodgingAction(_ title: String) {
+            let action = app.buttons[title]
+            let top = app.navigationBars.firstMatch.frame.maxY
+            let bottom = app.buttons["saveTravelDetails"].frame.minY - 10
+            for _ in 0..<8 {
+                let frame = action.frame
+                if action.isHittable && frame.minY > top && frame.maxY < bottom { break }
+                if frame.midY < top { app.swipeDown() } else { app.swipeUp() }
+            }
+            XCTAssertTrue(action.isHittable)
+            action.tap()
+        }
+        let editor = app.navigationBars["숙소 편집"]
+        func saveEditor() {
+            editor.buttons["숙소 저장"].tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        }
+        for name in ["Harbor Inn", "Airport Inn"] {
+            tapLodgingAction("숙소 추가")
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+            let field = app.textFields["숙소 이름"]
+            XCTAssertTrue(field.isHittable)
+            field.tap()
+            field.typeText(name)
+            saveEditor()
+        }
+        tapLodgingAction("Airport Inn 수정")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let address = app.textFields["주소 (선택)"]
+        address.tap()
+        address.typeText("42 Airport Road")
+        saveEditor()
+        tapLodgingAction("Harbor Inn 삭제")
+        app.alerts.buttons["삭제"].tap()
+        XCTAssertFalse(app.buttons["Harbor Inn 수정"].exists)
+
+        app.tabBars.buttons["내 여행"].tap()
+        if !app.buttons["section-day-1"].waitForExistence(timeout: 3) {
+            let trip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "trip-", tripName)).firstMatch
+            tapWhenVisible(trip, in: app)
+        }
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "dayLodging-1-")).firstMatch
+        for tab in ["section-day-1", "section-all"] {
+            app.buttons[tab].tap()
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            for value in ["Airport Inn", "체크아웃", "체크인", "42 Airport Road"] {
+                XCTAssertTrue(row.label.contains(value), row.label)
+            }
+            XCTAssertFalse(row.label.contains("숙박"))
+        }
+    }
+
+    func testMoreUtilitiesWithManualFlightDetails() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let tripName = createTrip(in: app, namePrefix: "Memory QA")
 
         app.tabBars.buttons["더보기"].tap()
-        app.buttons["여행 기록·사진"].tap()
-        XCTAssertTrue(app.navigationBars["여행 기록"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["여행 준비 체크리스트"].tap()
+        tapWhenVisible(app.buttons["native-more-features-toggle"], in: app)
+        attachScreen("more-app-features", app: app)
+
+        tapWhenVisible(app.buttons["여행 준비 체크리스트"], in: app)
         XCTAssertTrue(app.navigationBars["여행 준비"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[tripName].exists)
+        let itemField = app.textFields["checklistNewItem"]
+        itemField.tap()
+        itemField.typeText("Travel adapter QA\n")
+        let row = app.buttons.matching(NSPredicate(format: "label == %@", "Travel adapter QA")).firstMatch
+        tapWhenVisible(row, in: app)
+        XCTAssertEqual(row.value as? String, "완료")
+        let progress = app.staticTexts["checklistProgress"]
+        for _ in 0..<5 where !progress.isHittable { app.swipeDown() }
+        XCTAssertTrue(progress.label.contains("1개 완료"))
+        attachScreen("travel-preparation", app: app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["항공·숙소 정보"].tap()
+
+        tapWhenVisible(app.buttons["항공·숙소 정보"], in: app)
         XCTAssertTrue(app.navigationBars["항공·숙소 정보"].waitForExistence(timeout: 5))
+        let date = app.buttons["flightDepartureDate"]
+        XCTAssertEqual(date.value as? String, "날짜 미정")
+        tapWhenVisible(date, in: app)
+        let calendar = app.navigationBars["현지 출발일 선택"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        calendar.buttons["완료"].tap()
+        let departureDate = selectedDateLabel(date)
+        let flight = app.textFields["travelDetails-flightNumber"]
+        flight.tap()
+        flight.typeText("KE765")
+        app.buttons["dismissKeyboard"].tap()
+        XCTAssertFalse(app.buttons["importFlightDetails"].exists)
+
+        let departure = app.buttons["flightDepartureTime"]
+        tapWhenVisible(departure, in: app)
+        let departurePicker = app.navigationBars["출발 시각 선택"]
+        XCTAssertTrue(departurePicker.waitForExistence(timeout: 5))
+        departurePicker.buttons["완료"].tap()
+        XCTAssertEqual(departure.value as? String, "09:00")
+        let arrivalDay = app.buttons["flightArrivalDate"]
+        tapWhenVisible(arrivalDay, in: app)
+        let arrivalCalendar = app.navigationBars["현지 도착일 선택"]
+        XCTAssertTrue(arrivalCalendar.waitForExistence(timeout: 5))
+        arrivalCalendar.buttons["완료"].tap()
+        let arrivalDate = selectedDateLabel(arrivalDay)
+        let arrival = app.buttons["flightArrivalTime"]
+        tapWhenVisible(arrival, in: app)
+        let arrivalPicker = app.navigationBars["도착 시각 선택"]
+        XCTAssertTrue(arrivalPicker.waitForExistence(timeout: 5))
+        arrivalPicker.buttons["완료"].tap()
+        let save = app.buttons["saveTravelDetails"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertFalse(save.isEnabled)
+        attachScreen("flight-and-lodging", app: app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tapWhenVisible(app.buttons["항공·숙소 정보"], in: app)
+        XCTAssertTrue(flight.waitForExistence(timeout: 5))
+        XCTAssertEqual(flight.value as? String, "KE765")
+        XCTAssertEqual(date.value as? String, departureDate)
+        XCTAssertEqual(arrivalDay.value as? String, arrivalDate)
+        XCTAssertEqual(departure.value as? String, "09:00")
+        XCTAssertEqual(arrival.value as? String, "09:00")
+
+        tapWhenVisible(arrival, in: app)
+        app.buttons["시간 미정"].tap()
+        save.tap()
+        XCTAssertEqual(arrival.value as? String, "시간 미정")
+        XCTAssertEqual(departure.value as? String, "09:00")
+        let alerts = app.switches["항공편 변경 알림"]
+        for _ in 0..<5 where !alerts.isHittable { app.swipeUp() }
+        XCTAssertTrue(alerts.isHittable)
+        XCTAssertFalse(alerts.isEnabled)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        tapWhenVisible(app.buttons["여행 백업 가져오기·내보내기"], in: app)
+        XCTAssertTrue(app.navigationBars["여행 백업"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["backupExport"].isEnabled)
+        attachScreen("trip-backup", app: app)
+        tapWhenVisible(app.buttons["backupImport"], in: app)
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "취소"])).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["backupImport"].waitForExistence(timeout: 5))
+    }
+
+    private func selectedDateLabel(_ date: XCUIElement) -> String {
+        let value = date.value as? String
+        XCTAssertNotNil(value)
+        XCTAssertNotEqual(value, "날짜 미정")
+        return value ?? ""
+    }
+
+    private func attachScreen(_ name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     func testMemoryRecordCanEditAndConfirmDelete() {
         let app = XCUIApplication()
         app.launch()
-        app.tabBars.buttons["내 여행"].tap()
-        if !app.buttons["newTripButton"].exists { app.navigationBars.buttons.element(boundBy: 0).tap() }
-        XCTAssertTrue(app.buttons["newTripButton"].waitForExistence(timeout: 5))
-        app.buttons["newTripButton"].tap()
-        let tripName = "Memory Edit QA-\(UUID().uuidString.prefix(6))"
-        app.textFields["tripNameField"].tap(); app.textFields["tripNameField"].typeText(tripName)
-        app.buttons["saveTripButton"].tap()
-        app.tabBars.buttons["더보기"].tap(); app.buttons["여행 기록·사진"].tap()
+        createTrip(in: app, namePrefix: "Memory Edit QA")
+
+        app.tabBars.buttons["추억"].tap()
+        app.buttons["memory-open-composer"].tap()
         let title = app.textFields["memory-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         let originalTitle = "Original Memory-\(UUID().uuidString.prefix(6))"
         title.tap(); title.typeText(originalTitle)
-        XCTAssertTrue(app.buttons["memory-save"].isEnabled)
-        app.buttons["memory-save"].tap()
-        XCTAssertTrue(app.buttons["memory-edit"].firstMatch.waitForExistence(timeout: 5))
-        app.buttons["memory-edit"].firstMatch.tap()
-        app.textFields["memory-title"].tap(); app.textFields["memory-title"].typeText("Edited Memory")
-        app.buttons["memory-edit-save"].tap()
-        XCTAssertTrue(app.buttons["memory-edit"].firstMatch.waitForExistence(timeout: 5))
-        app.buttons["memory-delete"].firstMatch.tap()
-        app.buttons["memory-delete-confirm"].firstMatch.tap()
-        let deletedTitle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", originalTitle))
-        let deadline = Date().addingTimeInterval(3)
-        while deletedTitle.count > 0, Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        XCTAssertEqual(deletedTitle.count, 0)
+        XCTAssertTrue(app.buttons["memory-save-toolbar"].isEnabled)
+        app.buttons["memory-save-toolbar"].tap()
+        XCTAssertTrue(app.staticTexts[originalTitle].waitForExistence(timeout: 5))
+
+        app.buttons["추억 관리"].firstMatch.tap()
+        app.buttons["memory-edit"].tap()
+        let editTitle = app.textFields["memory-title"]
+        XCTAssertTrue(editTitle.waitForExistence(timeout: 5))
+        editTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        editTitle.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: originalTitle.count))
+        editTitle.typeText("Edited Memory")
+        app.buttons["memory-edit-save-toolbar"].tap()
+        XCTAssertTrue(app.staticTexts["Edited Memory"].waitForExistence(timeout: 5))
+
+        app.buttons["추억 관리"].firstMatch.tap()
+        app.buttons["memory-delete"].tap()
+        app.buttons.matching(identifier: "memory-delete-confirm").firstMatch.tap()
+        XCTAssertFalse(app.staticTexts["Edited Memory"].waitForExistence(timeout: 2))
     }
 
     func testMemoryDraftRestoresAfterLeavingAndReentering() {
         let app = XCUIApplication()
         app.launch()
-        app.tabBars.buttons["내 여행"].tap()
-        if !app.buttons["newTripButton"].exists { app.navigationBars.buttons.element(boundBy: 0).tap() }
-        XCTAssertTrue(app.buttons["newTripButton"].waitForExistence(timeout: 5))
-        app.buttons["newTripButton"].tap()
-        let tripName = "Memory Draft QA-\(UUID().uuidString.prefix(6))"
-        app.textFields["tripNameField"].tap(); app.textFields["tripNameField"].typeText(tripName)
-        app.buttons["saveTripButton"].tap()
-        app.tabBars.buttons["더보기"].tap(); app.buttons["여행 기록·사진"].tap()
+        createTrip(in: app, namePrefix: "Memory Draft QA")
+
+        app.tabBars.buttons["추억"].tap()
+        app.buttons["memory-open-composer"].tap()
         let title = app.textFields["memory-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.tap(); title.typeText("Restored Memory Draft")
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["여행 기록·사진"].tap()
+        app.buttons["memory-edit-cancel"].tap()
+        app.tabBars.buttons["내 여행"].tap()
+        app.tabBars.buttons["추억"].tap()
+        app.buttons["memory-resume-draft"].tap()
         let restoredTitle = app.textFields["memory-title"]
         XCTAssertTrue(restoredTitle.waitForExistence(timeout: 5))
         XCTAssertEqual(restoredTitle.value as? String, "Restored Memory Draft")

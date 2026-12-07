@@ -12,13 +12,14 @@ public struct TripDraft {
 
 public struct TripDocument: Identifiable {
     public private(set) var raw: [String: Any]
+    private let scheduledEndDate: String?
     public var id: String { raw["id"] as? String ?? "" }
     public var name: String { raw["name"] as? String ?? "" }
     public var days: [[String: Any]] { raw["itinerary"] as? [[String: Any]] ?? [] }
     public var dayCount: Int { days.count }
     public var country: String { raw["country"] as? String ?? "" }
     public var startDate: String { raw["startDate"] as? String ?? "" }
-    public var endDate: String { raw["endDate"] as? String ?? "" }
+    public var endDate: String { max(raw["endDate"] as? String ?? "", scheduledEndDate ?? "") }
     public var updatedAt: Double { (raw["updatedAt"] as? NSNumber)?.doubleValue ?? 0 }
     public var draft: TripDraft { .init(name: name, country: country, startDate: startDate, endDate: endDate) }
 
@@ -35,24 +36,42 @@ public struct TripDocument: Identifiable {
               let days = object["itinerary"] as? [[String: Any]],
               days.allSatisfy({ $0["items"] is [[String: Any]] }) else { throw TripError.invalidDocument }
         let count = try Self.validatedDayCount(.init(name: name, country: "", startDate: start, endDate: end))
-        guard days.count == count,
+        // Older web records can have a complete itinerary extending past the saved date range.
+        guard (count...100).contains(days.count),
               days.enumerated().allSatisfy({ index, day in
                   guard let number = day["day"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
                   return number.doubleValue == Double(index + 1)
               }) else { throw TripError.invalidDocument }
-        raw = object
+        self.init(raw: object)
     }
 
-    init(raw: [String: Any]) { self.raw = raw }
+    init(raw: [String: Any]) {
+        self.raw = raw
+        let days = (raw["itinerary"] as? [[String: Any]])?.count ?? 0
+        if days > 1, let startText = raw["startDate"] as? String, let start = TripDate.date(startText),
+           let lastDay = TripDate.calendar.date(byAdding: .day, value: days - 1, to: start) {
+            scheduledEndDate = TripDate.string(lastDay)
+        } else {
+            scheduledEndDate = nil
+        }
+    }
+
+    public var travelCurrency: String {
+        travelCurrency(forCountry: country)
+    }
+
+    public func travelCurrency(forCountry country: String) -> String {
+        let settings = raw["budgetSettings"] as? [String: Any]
+        return CurrencyCatalog.travelCode(forCountry: country, savedCode: settings?["travelCurrency"] as? String)
+    }
 
     public static func create(draft: TripDraft) throws -> TripDocument {
         let count = try validatedDayCount(draft)
         let now = floor(Date().timeIntervalSince1970 * 1000)
         guard let url = Bundle.module.url(forResource: "web-defaults", withExtension: "json"),
               let defaults = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
-              let currencies = defaults["currencies"] as? [String: String],
               let checklist = defaults["checklist"] as? [[String: Any]] else { throw TripError.invalidDocument }
-        let currency = currencies[draft.country.trimmingCharacters(in: .whitespacesAndNewlines)] ?? "USD"
+        let currency = CurrencyCatalog.travelCode(forCountry: draft.country)
         return TripDocument(raw: [
             "id": UUID().uuidString, "name": draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
             "country": draft.country.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -70,7 +89,8 @@ public struct TripDocument: Identifiable {
     public func edited(draft: TripDraft) throws -> TripDocument {
         let count = try Self.validatedDayCount(draft)
         if days.dropFirst(count).contains(where: {
-            !($0["items"] as? [[String: Any]] ?? []).isEmpty || !$0.keys.allSatisfy { ["day", "items"].contains($0) }
+            let knownKeys = $0["orderMode"] as? String == "distance" ? ["day", "items", "orderMode"] : ["day", "items"]
+            return !($0["items"] as? [[String: Any]] ?? []).isEmpty || !$0.keys.allSatisfy { knownKeys.contains($0) }
         }) {
             throw TripError.wouldDiscardPlaces
         }
@@ -79,6 +99,12 @@ public struct TripDocument: Identifiable {
         while resized.count < count { resized.append(["day": resized.count + 1, "items": []]) }
         next["name"] = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         next["country"] = draft.country.trimmingCharacters(in: .whitespacesAndNewlines)
+        if next["country"] as? String != country,
+           let currency = CurrencyCatalog.code(forCountry: draft.country) {
+            var settings = (raw["budgetSettings"] as? [String: Any]) ?? [:]
+            settings["travelCurrency"] = currency
+            next["budgetSettings"] = settings
+        }
         next["startDate"] = draft.startDate
         next["endDate"] = draft.endDate
         next["itinerary"] = resized

@@ -1,0 +1,63 @@
+{
+  "id": "portable-media-contract",
+  "name": "사진 여행",
+  "country": "일본",
+  "startDate": "2026-10-10",
+  "endDate": "2026-10-10",
+  "createdAt": 1790000000000,
+  "updatedAt": 1790000000000,
+  "itinerary": [
+    {
+      "day": 1,
+      "items": [
+        {
+          "id": 1,
+          "name": "오사카성",
+          "displayName": "오사카성",
+          "loc": "오사카"
+        }
+      ]
+    }
+  ],
+  "reserveItems": [
+    {
+      "id": "1",
+      "name": "호텔"
+    }
+  ],
+  "expenses": [],
+  "journalEntries": [
+    {
+      "id": "j1",
+      "date": "2026-10-10",
+      "title": "사진",
+      "body": "",
+      "place": {
+        "day": 1,
+        "id": "1",
+        "key": "1:1",
+        "name": "오사카성"
+      },
+      "imageDataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    }
+  ],
+  "checklist": [],
+  "budgetSettings": {},
+  "settlementParticipants": [],
+  "travelDetails": {},
+  "reminders": {},
+  "reservationAttachments": [
+    {
+      "itemId": 1,
+      "id": "f1499903-f24a-4afa-86fb-794826016e84",
+      "name": "성 입장권.pdf",
+      "base64": "JVBERi0xLjQKc3ludGhldGljIHRpY2tldAolJUVPRg=="
+    },
+    {
+      "itemId": "1",
+      "id": "fa59c5a6-0b27-44f8-9ea1-5fd8fd54a231",
+      "name": "호텔.png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    }
+  ]
+}

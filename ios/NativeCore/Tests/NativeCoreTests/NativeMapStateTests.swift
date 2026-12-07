@@ -58,6 +58,25 @@ import XCTest
         client.detailRequests.removeValue(forKey:"b")?.resume(returning:place); await late.value
         XCTAssertTrue(model.resolved.isEmpty)
     }
+    func testItineraryReferenceResolutionStartsFirstThreeDistinctStopsTogether() async throws {
+        let client = Places()
+        let model = NativeMapState(places: client, location: Location())
+        let query = Task { await model.resolveReferences(["z", "k", "z", "d", "a"], prioritizeItinerary: true) }
+        await settle()
+
+        let started = Set(client.detailRequests.keys)
+        query.cancel()
+        let point = try Coordinate(latitude: 35, longitude: 139)
+        for id in started {
+            client.detailRequests.removeValue(forKey: id)?.resume(returning: .init(
+                placeID: id, coordinate: point, displayName: id, address: "", attribution: [], fetchedAt: Date()
+            ))
+        }
+        await query.value
+
+        XCTAssertEqual(started, ["z", "k", "d"])
+        XCTAssertTrue(model.resolved.isEmpty)
+    }
     func testLateResultsCannotOverwriteNewSearchAndCancelClearsSession() async {
         let client=Places(), clock=Clock(), location=Location()
         let state=NativeMapState(places:client,location:location,sleep:clock.sleep)

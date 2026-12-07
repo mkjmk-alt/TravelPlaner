@@ -106,24 +106,68 @@ public struct CameraQueue {
             loading=false; self.error="장소 상세를 불러오지 못했어요. 다시 시도해주세요."; sessionID=nil; places.endSession()
         }
     }
-    public func resolveReferences(_ ids: [String]) async {
-        resolutionGeneration=UUID(); let token=resolutionGeneration
-        guard let places else { return }
-        for id in Set(ids).sorted() {
-            guard token==resolutionGeneration, !Task.isCancelled else { return }
-            if let value=resolved[id], (0..<300).contains(Date().timeIntervalSince(value.fetchedAt)) { continue }
-            do {
-                let value=try await places.details(placeID:id,sessionID:nil)
-                guard token==resolutionGeneration, !Task.isCancelled else { return }
-                // Do not silently rewrite an existing reference when the provider changes its ID.
-                guard value.placeID==id else { error="장소 참조가 변경되었어요. 검색에서 다시 확인해주세요."; continue }
-                cache(value)
-            } catch {
-                guard token==resolutionGeneration, !Task.isCancelled else { return }
-                self.error="일부 장소의 위치를 조회하지 못했어요. 위치 다시 조회를 눌러 재시도할 수 있어요."
+    public func resolveReferences(_ ids: [String], prioritizeItinerary: Bool = false) async {
+        guard let places, !Task.isCancelled else { return }
+        let token = UUID()
+        resolutionGeneration = token
+        var seen = Set<String>()
+        let orderedIDs = prioritizeItinerary ? ids : ids.sorted()
+        let unresolved = orderedIDs.filter { id in
+            guard seen.insert(id).inserted else { return false }
+            guard let place = resolved[id] else { return true }
+            return !(0..<300).contains(Date().timeIntervalSince(place.fetchedAt))
+        }
+        await withTaskGroup(of: (String, Result<ResolvedPlace, Error>).self) { group in
+            var remaining = unresolved.makeIterator()
+
+            func enqueueNext() {
+                guard !Task.isCancelled, let id = remaining.next() else { return }
+                group.addTask { @MainActor in
+                    do {
+                        try Task.checkCancellation()
+                        return (id, .success(try await places.details(placeID: id, sessionID: nil)))
+                    } catch {
+                        return (id, .failure(error))
+                    }
+                }
+            }
+
+            for _ in 0..<min(prioritizeItinerary ? 3 : 1, unresolved.count) { enqueueNext() }
+            while let (id, result) = await group.next() {
+                guard token == resolutionGeneration, !Task.isCancelled else {
+                    group.cancelAll()
+                    return
+                }
+                switch result {
+                case .success(let place) where place.placeID == id:
+                    rememberResolvedPlace(place)
+                case .success:
+                    error = "장소 참조가 변경되었어요. 검색에서 다시 확인해주세요."
+                case .failure:
+                    error = "일부 장소의 위치를 조회하지 못했어요. 위치 다시 조회를 눌러 재시도할 수 있어요."
+                }
+                enqueueNext()
             }
         }
     }
+
+    public func resolveReference(_ id: String) async -> ResolvedPlace? {
+        if let value = resolved[id], (0..<300).contains(Date().timeIntervalSince(value.fetchedAt)) {
+            return value
+        }
+        guard let places, !Task.isCancelled else { return nil }
+        guard let value = try? await places.details(placeID: id, sessionID: nil),
+              value.placeID == id, !Task.isCancelled else { return nil }
+        cache(value)
+        return value
+    }
+
+    public func rememberResolvedPlace(_ place: ResolvedPlace) {
+        guard (0..<300).contains(Date().timeIntervalSince(place.fetchedAt)),
+              resolved[place.placeID].map({ $0.fetchedAt < place.fetchedAt }) ?? true else { return }
+        cache(place)
+    }
+
     private func cache(_ place: ResolvedPlace) {
         resolved[place.placeID]=place; expiryTasks[place.placeID]?.cancel()
         expiryTasks[place.placeID]=Task { [weak self] in
@@ -134,10 +178,11 @@ public struct CameraQueue {
         }
     }
     public func applyMarkers(_ values: [MapMarker]) { markers=values }
-    public func focus(_ coordinate: Coordinate) { cameraCommand = .init(target:.center(coordinate,zoom:16)) }
+    public func moveCamera(to target: CameraCommand.Target) { cameraCommand = .init(target: target) }
+    public func focus(_ coordinate: Coordinate) { moveCamera(to: .center(coordinate, zoom: 16)) }
     public func fit(_ coordinates: [Coordinate]) {
         guard !coordinates.isEmpty else { error="표시할 위치가 없습니다."; return }
-        cameraCommand = .init(target:coordinates.count==1 ? .center(coordinates[0],zoom:16) : .fit(coordinates))
+        moveCamera(to: coordinates.count == 1 ? .center(coordinates[0], zoom: 16) : .fit(coordinates))
     }
     public func locate() async {
         guard !locating else {return};locating=true

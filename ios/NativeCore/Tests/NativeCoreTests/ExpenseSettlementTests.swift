@@ -38,6 +38,20 @@ final class ExpenseSettlementTests: XCTestCase {
         XCTAssertEqual(summary.transfers.reduce(0) { $0 + $1.amountKRW }, 4167)
     }
 
+    func testExplicitSplitDoesNotChargeThePersonWhoPaidOnBehalfOfOthers() {
+        let people = [SettlementParticipant(id: "self", name: "나"),
+                      SettlementParticipant(id: "alex", name: "Alex"),
+                      SettlementParticipant(id: "minji", name: "민지")]
+        let expense = SettlementExpense(id: "e1", amount: 1201, currency: "KRW", amountKRW: 1201,
+                                       payerID: "self", participantIDs: ["alex", "minji"], participantIdsExplicit: true)
+        let summary = ExpenseSettlement.calculate(expenses: [expense], participants: people)
+        XCTAssertEqual(summary.people.map(\.shareKRW), [0, 601, 600])
+        XCTAssertEqual(summary.transfers, [
+            SettlementTransfer(fromID: "alex", toID: "self", amountKRW: 601),
+            SettlementTransfer(fromID: "minji", toID: "self", amountKRW: 600)
+        ])
+    }
+
     func testCreatesWalletForSelectedCurrencyAndRemovesOnlyThatWallet() {
         let wallet = ExpenseSettlement.createWallet(id: "jpy-1", currency: "JPY")
         XCTAssertEqual(wallet.name, "JPY 현금 지갑")

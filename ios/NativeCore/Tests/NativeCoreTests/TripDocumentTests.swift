@@ -64,6 +64,24 @@ final class TripDocumentTests: XCTestCase {
         }
     }
 
+    func testOlderWebTripKeepsAllSixDaysWhenRecordedEndDateIsTooEarly() throws {
+        let original = try TripDocument.create(draft: .init(
+            name: "6일 여행", country: "베트남", startDate: "2026-06-11", endDate: "2026-06-16"
+        ))
+        var raw = original.raw
+        raw["endDate"] = "2026-06-11"
+        var itinerary = original.days
+        itinerary[5]["items"] = [["id": "last-place", "name": "마지막 일정"]]
+        raw["itinerary"] = itinerary
+        let data = try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys])
+        let trip = try TripDocument(data: data)
+
+        XCTAssertEqual(trip.dayCount, 6)
+        XCTAssertEqual(trip.endDate, "2026-06-16")
+        XCTAssertEqual(try fragment(trip.days[5]), try fragment(itinerary[5]))
+        XCTAssertEqual(try trip.encoded(), data)
+    }
+
     func testCannotShrinkDaysWithUnrecognizedMetadata() throws {
         let trip = try TripDocument.create(draft: draft)
         var raw = trip.raw

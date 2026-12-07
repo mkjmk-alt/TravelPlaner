@@ -20,6 +20,8 @@ public struct MemoryRowSelector {
 }
 
 public enum MemoryChange {
+    case saveLodging(TripLodging)
+    case deleteLodging(TripLodging)
     case setTravelDetails(values: [String: String], expected: [String: String])
     case addChecklist(operationID: String, item: [String: Any])
     case setChecklistChecked(selector: MemoryRowSelector, checked: Bool)
@@ -55,6 +57,31 @@ public enum TripMemory {
         var didChange = false
 
         switch change {
+        case .saveLodging(let stay), .deleteLodging(let stay):
+            _ = try TripLodging.list(in: trip)
+            var rows = next["lodgings"] as? [[String: Any]] ?? []
+            let index = rows.firstIndex { $0["id"] as? String == stay.id }
+            if let original = stay.original {
+                guard let index, JSONEqual.object(rows[index], original) else { throw MemoryError.staleSelection }
+                if case .deleteLodging = change {
+                    rows.remove(at: index)
+                } else {
+                    let saved = try stay.savedRow()
+                    if JSONEqual.object(rows[index], saved) { return trip }
+                    rows[index] = saved
+                }
+            } else {
+                guard case .saveLodging = change else { throw MemoryError.missingRow }
+                let saved = try stay.savedRow()
+                if let index {
+                    guard JSONEqual.object(rows[index], saved) else { throw MemoryError.duplicateOperation }
+                    return trip
+                }
+                rows.append(saved)
+            }
+            next["lodgings"] = rows
+            didChange = true
+
         case .setTravelDetails(let values, let expected):
             guard var details = next["travelDetails"] as? [String: Any] else { throw MemoryError.malformedArray("travelDetails") }
             for (key, expectedValue) in expected {

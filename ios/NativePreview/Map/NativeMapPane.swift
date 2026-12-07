@@ -1,13 +1,34 @@
 import SwiftUI
 import NativeCore
 
+struct ItineraryMapMarkers: Equatable {
+    struct Label: Equatable {
+        let day: Int?
+        let number: Int
+    }
+
+    var labels: [ItemKey: Label] = [:]
+    var highlighted: ItemKey?
+}
+
 struct NativeMapPane:View {
     let projection:MapProjection
     let command:CameraCommand?
+    var routePaths: [String: [Coordinate]] = [:]
+    var topInset: CGFloat = 0
+    var bottomInset:CGFloat=0
+    var searchPlace:MapSearchPlace?=nil
+    var pinnedCoordinate:Coordinate?=nil
+    var itineraryMarkers = ItineraryMapMarkers()
     var active=true
     var onSelect:(MapMarker)->Void={_ in}
+    var onSelectPOI:(MapSearchPlace)->Void={_ in}
+    var onLongPress:(Coordinate)->Void={_ in}
+    var onTapMap: () -> Void = {}
     var initialCamera:MapCameraSnapshot?=nil
     var onCameraIdle:(MapCameraSnapshot)->Void={_ in}
+    var onCameraCommandApplied: (UUID) -> Void = { _ in }
+    var onCameraGesture: () -> Void = {}
     @State private var ready=false
     @State private var delayed=false
     @State private var retry=0
@@ -16,7 +37,8 @@ struct NativeMapPane:View {
         Group {
             if MapConfiguration.key != nil {
                 ZStack(alignment:.top) {
-                    GoogleMapSurface(projection:projection,command:command,active:active && phase == .active,onSelect:onSelect,onReady:{ready=true; delayed=false},initialCamera:initialCamera,onCameraIdle:onCameraIdle)
+                    GoogleMapSurface(projection:projection,command:command,routePaths:routePaths,topInset:topInset,bottomInset:bottomInset,searchPlace:searchPlace,pinnedCoordinate:pinnedCoordinate,itineraryMarkers:itineraryMarkers,active:active && phase == .active,onSelect:onSelect,onSelectPOI:onSelectPOI,onLongPress:onLongPress,onTapMap:onTapMap,onReady:{ready=true; delayed=false},initialCamera:initialCamera,onCameraIdle:onCameraIdle,onCameraCommandApplied:onCameraCommandApplied,onCameraGesture:onCameraGesture)
+                        .equatable()
                         .id(retry)
                     if delayed {
                         HStack {

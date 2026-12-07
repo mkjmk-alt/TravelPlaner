@@ -38,6 +38,48 @@ final class SavedPlaceRepositoryTests: XCTestCase {
         XCTAssertEqual(try TripSchedule.items(in:.day(2),trip:reopened.list()[0]).last?["id"] as? String,copyID)
         XCTAssertEqual(try jsonValue(reopened.list()[0].raw["expenses"]!),try jsonValue(trip.raw["expenses"]!))
     }
+    func testGooglePlaceCanBeSavedWithoutTypingAName() throws {
+        let url = try storeURL()
+        let selection = PlaceSelection(reference: .google(placeID: "place-default"))
+        let id = UUID().uuidString
+        do {
+            let repo = try TripRepository(url: url)
+            let saved = try repo.savePlace(selection: selection, draft: .init(name: "  ", memo: "내 메모", emoji: "🏨"), id: id)
+            XCTAssertEqual(saved.draft.name, PlaceDraft.mapSelectionName)
+            XCTAssertEqual(saved.payload["placeId"] as? String, "place-default")
+            XCTAssertEqual(saved.draft.loc, "")
+            XCTAssertNil(saved.payload["lat"])
+            XCTAssertNil(saved.payload["lng"])
+        }
+        let reopened = try TripRepository(url: url)
+        let saved = try XCTUnwrap(reopened.listSavedPlaces().first)
+        XCTAssertEqual(saved.id, id)
+        XCTAssertEqual(saved.draft.memo, "내 메모")
+        XCTAssertEqual(saved.draft.emoji, "🏨")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let place = ResolvedPlace(placeID: "place-default", coordinate: try Coordinate(latitude: 43, longitude: 141),
+                                  displayName: "지도 호텔", address: "지도 주소", attribution: [], fetchedAt: now)
+        let resolved = [place.placeID: place]
+        XCTAssertEqual(saved.presentation(resolved: resolved, now: now).name, "지도 호텔")
+        XCTAssertEqual(saved.presentation(resolved: resolved, now: now).address, "지도 주소")
+        let expired = saved.presentation(resolved: resolved, now: now.addingTimeInterval(300))
+        XCTAssertEqual(expired.name, PlaceDraft.mapSelectionName)
+        XCTAssertTrue(expired.address.isEmpty)
+    }
+
+    func testSavedPlaceKeepsUserEnteredNameAndAddressWhenMapDetailsLoad() throws {
+        let repo = try TripRepository(url: storeURL())
+        let selection = PlaceSelection(reference: .google(placeID: "place-custom"))
+        let saved = try repo.savePlace(selection: selection, draft: .init(name: "우리 숙소", loc: "내 주소"), id: UUID().uuidString)
+        let now = Date()
+        let place = ResolvedPlace(placeID: "place-custom", coordinate: try Coordinate(latitude: 43, longitude: 141),
+                                  displayName: "지도 호텔", address: "지도 주소", attribution: [], fetchedAt: now)
+        let presentation = saved.presentation(resolved: [place.placeID: place], now: now)
+        XCTAssertEqual(presentation.name, "우리 숙소")
+        XCTAssertEqual(presentation.address, "내 주소")
+        XCTAssertEqual(presentation.reference?.address, "지도 주소")
+    }
+
     func testManualAndExistingCopyPreserveOnlyDurableInput() throws {
         let repo = try TripRepository(url:storeURL()), trip = try TripDocument(data:contractBytes("map-places.json"))
         let item = try TripSchedule.items(in:.day(1),trip:trip)[0]

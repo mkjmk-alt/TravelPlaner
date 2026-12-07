@@ -25,6 +25,58 @@ final class TripMapProjectionTests: XCTestCase {
         XCTAssertEqual(p.routes.map(\.day), [1, 1])
         XCTAssertEqual(p.routes.map { $0.markers.compactMap { $0.itemKey?.token } }, [["n:1","s:1"],["s:east","s:west"]])
     }
+
+    func testIncomingRouteLegFollowsVisitOrderAndStopsAtLocationGaps() throws {
+        let projection = TripMapProjection.make(trip: try fixture(), saved: [], resolved: [:])
+        let legs = projection.routes.flatMap(\.legs)
+        XCTAssertEqual(legs.map(\.origin.itemKey), [.integer(1), .string("east")])
+        XCTAssertEqual(legs.map(\.destination.itemKey), [.string("1"), .string("west")])
+        XCTAssertNil(legs.first { $0.enters(.integer(1)) })
+        XCTAssertNil(legs.first { $0.enters(.string("east")) })
+        XCTAssertNil(legs.first { $0.enters(nil) })
+        XCTAssertEqual(legs.first { $0.enters(.string("west")) }?.origin.itemKey, .string("east"))
+    }
+
+    func testMapRespectsTheVisitOrderSavedByTheWeb() throws {
+        var raw = try fixture().raw
+        var days = try XCTUnwrap(raw["itinerary"] as? [[String: Any]])
+        days[0]["orderMode"] = "distance"
+        days[0]["items"] = [
+            ["id": "start", "lat": 35, "lng": 129, "time": "10:00"],
+            ["id": "next", "lat": "35", "lng": 130, "time": "09:00"],
+            ["id": "appended", "lat": 35, "lng": 131, "time": "08:00"]
+        ]
+        raw["itinerary"] = days
+        let trip = try TripDocument(data: jsonValue(raw))
+        let map = TripMapProjection.make(trip: trip, saved: [], resolved: [:], sections: [.day(1)])
+        XCTAssertEqual(map.routes.first?.markers.compactMap(\.itemKey), [.string("start"), .string("next"), .string("appended")])
+    }
+
+    func testHomePreviewUsesFirstDayBeforeDepartureAndTodayDuringTrip() throws {
+        let trip = try fixture()
+        XCTAssertEqual(TripMapProjection.homePreviewDay(for: trip, today: "2026-10-09"), 1)
+        XCTAssertEqual(TripMapProjection.homePreviewDay(for: trip, today: "2026-10-10"), 1)
+        XCTAssertEqual(TripMapProjection.homePreviewDay(for: trip, today: "2026-10-11"), 2)
+        XCTAssertNil(TripMapProjection.homePreviewDay(for: trip, today: "2026-10-12"))
+    }
+
+    func testDayPreviewLimitsMarkersRoutesAndGoogleLookups() throws {
+        var trip = try fixture()
+        for (day, id) in [(1, "first"), (2, "second")] {
+            trip = try TripSchedule.apply(
+                .addPlace(section: .day(day), id: UUID().uuidString, draft: .init(name: id),
+                          selection: .init(reference: .google(placeID: id))),
+                to: trip
+            )
+        }
+        let sections: [ScheduleSection] = [.day(2)]
+        let preview = TripMapProjection.make(trip: trip, saved: [], resolved: [:], sections: sections)
+        XCTAssertEqual(preview.markers.map(\.itemKey), [.string("day2")])
+        XCTAssertTrue(preview.routes.isEmpty)
+        XCTAssertEqual(preview.unlocatedItemCount, 1)
+        XCTAssertEqual(TripMapProjection.googlePlaceIDs(trip: trip, saved: [], sections: sections), ["second"])
+        XCTAssertEqual(TripMapProjection.googlePlaceIDs(trip: trip, saved: []), ["first", "second"])
+    }
     func testDatelineBoundsChooseShortArc() throws {
         let bounds = MapBounds.fit([try Coordinate(latitude: 10, longitude: 179.9), try Coordinate(latitude: 11, longitude: -179.9)])
         XCTAssertEqual(bounds?.west ?? 0, 179.9, accuracy: 0.000001)

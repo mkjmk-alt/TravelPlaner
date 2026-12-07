@@ -13,53 +13,36 @@ struct TripBackupView: View {
     @State private var selectedTrip: String
     @State private var file = TripBackupFile(data: Data())
     @State private var filename = "trip-backup.json"
+    private let accent = TripPlotRootTab.trips.accent
+
+    private var exportTrip: TripDocument? { store.trips.first { $0.id == selectedTrip } }
+
     init(tripID: String = "") { _selectedTrip = State(initialValue: tripID) }
 
     var body: some View {
-        Form {
-            Section("여행 백업 가져오기") {
-                Button("JSON 파일 선택") { message = nil; error = nil; importing = true }.accessibilityIdentifier("backupImport").disabled(busy)
-                Text("웹·기존 앱에서 내보낸 여행 1개의 JSON 파일을 선택해주세요. 전역 즐겨찾기와 계정 전체는 포함되지 않습니다.").font(.footnote)
-                Text("최대 20 MiB · 장소 10,000개 · 원본 파일은 이 기기 내부에 보존").font(.caption).foregroundStyle(.secondary)
-            }
-            if busy { ProgressView("처리 중…") }
-            if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("import-error") }
-            if let message { Text(message).foregroundStyle(.green).accessibilityIdentifier("backup-result") }
-            if let preview {
-                Section("가져오기 미리보기") {
-                    Text(preview.candidate.trip.name).font(.headline).accessibilityIdentifier("import-preview")
-                    Text("\(preview.candidate.trip.country) · \(preview.candidate.trip.startDate) ~ \(preview.candidate.trip.endDate)")
-                    let trip = preview.candidate.trip
-                    Text("일정 \(trip.days.reduce(0) { $0 + ($1["items"] as? [Any] ?? []).count })곳 · 예비 \((trip.raw["reserveItems"] as? [Any] ?? []).count)곳 · 지출 \((trip.raw["expenses"] as? [Any] ?? []).count)건")
-                    Text(dispositionText(preview.disposition))
-                    ForEach(Array(preview.candidate.warnings.prefix(100).enumerated()), id: \.offset) { _, warning in Text(warning).font(.caption).foregroundStyle(.secondary) }
-                    if preview.candidate.warnings.count > 100 { Text("그 외 \(preview.candidate.warnings.count - 100)개 누락 항목을 보완했습니다.").font(.caption) }
-                    Button("취소", role: .cancel) { self.preview = nil }.disabled(busy)
-                    Button(confirmTitle(preview.disposition)) { confirm(preview) }
-                        .accessibilityIdentifier(preview.disposition == .conflict ? "keepBothImport" : "confirmImport").disabled(busy)
+        ScrollView {
+            VStack(alignment: .leading, spacing: TripPlotTheme.sectionSpacing) {
+                if busy { ProgressView("백업 처리 중") }
+                if let error {
+                    feedback(error, symbol: "exclamationmark.circle", color: TripPlotTheme.danger)
+                        .accessibilityIdentifier("import-error")
                 }
+                if let message {
+                    feedback(message, symbol: "checkmark.circle.fill", color: TripPlotTheme.teal)
+                        .accessibilityIdentifier("backup-result")
+                }
+                if let preview { importPreview(preview) }
+                importCard
+                exportCard
             }
-            Section("여행 백업 내보내기") {
-                Text("전역 저장 장소는 포함되지 않습니다. 새 Google 검색 장소는 직접 입력한 이름·메모와 장소 ID만 내보냅니다. 현재 웹 가져오기는 이 참조의 지도 위치를 자동 복원하지 않습니다.").font(.footnote)
-                Picker("대상 여행", selection: $selectedTrip) {
-                    Text("여행 선택").tag("")
-                    ForEach(store.trips) { Text($0.name).tag($0.id) }
-                }.accessibilityIdentifier("backupTripSelection")
-                Button("JSON 파일로 내보내기") {
-                    guard let trip = store.trips.first(where: { $0.id == selectedTrip }) else { return }
-                    busy = true; error = nil; message = nil
-                    Task {
-                        do {
-                            let data = try store.memoryBackupData(tripID: trip.id)
-                            file = .init(data: data); filename = TripBackup.filename(trip.name); exporting = true
-                        } catch { self.error = error.localizedDescription }
-                        busy = false
-                    }
-                }.disabled(busy || !store.trips.contains { $0.id == selectedTrip }).accessibilityIdentifier("backupExport")
-                Text("공유 연결과 관리 권한 정보는 내보내지 않습니다.").font(.footnote).foregroundStyle(.secondary)
-            }
+            .frame(maxWidth: 620)
+            .padding(TripPlotTheme.pageInset)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("여행 백업").navigationBarTitleDisplayMode(.inline)
+        .background(TripPlotTheme.softSurface)
+        .tint(accent)
+        .navigationTitle("여행 백업")
+        .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
             switch result {
             case .success(let url):
@@ -78,6 +61,124 @@ struct TripBackupView: View {
             }
         }
     }
+
+    private var importCard: some View {
+        TripPlotCard(accent: accent) {
+            VStack(alignment: .leading, spacing: 12) {
+                TripPlotCardHeading(title: "가져오기", symbol: "square.and.arrow.down", accent: accent)
+                Text("웹이나 앱에서 내보낸 여행 한 건을 이 기기로 가져와요.")
+                    .font(.subheadline)
+                    .foregroundStyle(TripPlotTheme.secondaryText)
+                Button("JSON 파일 선택", systemImage: "folder") {
+                    message = nil; error = nil; importing = true
+                }
+                .buttonStyle(TripPlotPrimaryButtonStyle(accent: accent))
+                .accessibilityIdentifier("backupImport")
+                .disabled(busy)
+                Text("최대 20 MiB · 장소 10,000개 · 원본 파일 기기 보관")
+                    .font(.footnote)
+                    .foregroundStyle(TripPlotTheme.secondaryText)
+            }
+        }
+    }
+
+    private var exportCard: some View {
+        TripPlotCard(accent: accent) {
+            VStack(alignment: .leading, spacing: 12) {
+                TripPlotCardHeading(title: "내보내기", symbol: "square.and.arrow.up", accent: accent)
+                Picker("대상 여행", selection: $selectedTrip) {
+                    Text("여행 선택").tag("")
+                    ForEach(store.trips) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.menu)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 48)
+                .background(TripPlotTheme.softSurface, in: RoundedRectangle(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(TripPlotTheme.border).allowsHitTesting(false)
+                }
+                .accessibilityIdentifier("backupTripSelection")
+                .disabled(busy || store.trips.isEmpty)
+                Button("JSON 파일로 내보내기", systemImage: "doc.badge.arrow.up", action: exportSelectedTrip)
+                    .buttonStyle(TripPlotPrimaryButtonStyle(accent: accent))
+                    .opacity(exportTrip == nil ? 0.45 : 1)
+                    .disabled(busy || exportTrip == nil)
+                    .accessibilityIdentifier("backupExport")
+                DisclosureGroup("백업에 포함되는 정보") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("앨범 사진과 예약 첨부 파일을 포함해 여행 한 건을 백업해요. 저장 장소 전체, 계정 정보, 공유 연결과 관리 권한은 제외돼요.")
+                        Text("새 Google 검색 장소의 경우 직접 입력한 이름·메모와 장소 ID를 저장해요. 웹에서 가져올 때 이 장소의 지도 위치는 자동으로 복원되지 않아요.")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(TripPlotTheme.secondaryText)
+                    .padding(.top, 8)
+                }
+                .font(.subheadline)
+            }
+        }
+    }
+
+    private func importPreview(_ preview: ImportPreview) -> some View {
+        let trip = preview.candidate.trip
+        let itineraryCount = trip.days.reduce(0) { $0 + ($1["items"] as? [Any] ?? []).count }
+        let reserveCount = (trip.raw["reserveItems"] as? [Any] ?? []).count
+        let expenseCount = (trip.raw["expenses"] as? [Any] ?? []).count
+        return TripPlotCard(accent: accent) {
+            VStack(alignment: .leading, spacing: 10) {
+                TripPlotCardHeading(title: "가져오기 미리보기", symbol: "doc.text.magnifyingglass", accent: accent)
+                Text(trip.name).font(.title3.bold()).accessibilityIdentifier("import-preview")
+                Text([trip.country, "\(trip.startDate) ~ \(trip.endDate)"].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text("일정 \(itineraryCount)곳 · 예비 \(reserveCount)곳 · 지출 \(expenseCount)건")
+                Text(dispositionText(preview.disposition)).foregroundStyle(TripPlotTheme.secondaryText)
+                if !preview.candidate.warnings.isEmpty {
+                    DisclosureGroup("확인할 항목 \(preview.candidate.warnings.count)개") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(preview.candidate.warnings.prefix(100).enumerated()), id: \.offset) { _, warning in
+                                Text(warning)
+                            }
+                            if preview.candidate.warnings.count > 100 {
+                                Text("그 외 \(preview.candidate.warnings.count - 100)개 누락 항목을 보완했습니다.")
+                            }
+                        }
+                        .padding(.top, 6)
+                        .font(.footnote)
+                        .foregroundStyle(TripPlotTheme.secondaryText)
+                    }
+                }
+                Button(confirmTitle(preview.disposition)) { confirm(preview) }
+                    .buttonStyle(TripPlotPrimaryButtonStyle(accent: accent))
+                    .accessibilityIdentifier(preview.disposition == .conflict ? "keepBothImport" : "confirmImport")
+                    .disabled(busy)
+                Button("취소", role: .cancel) { self.preview = nil }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .disabled(busy)
+            }
+            .font(.subheadline)
+        }
+    }
+
+    private func feedback(_ message: String, symbol: String, color: Color) -> some View {
+        TripPlotCard(accent: color) {
+            Label(message, systemImage: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(color)
+        }
+    }
+
+    private func exportSelectedTrip() {
+        guard let trip = exportTrip else { return }
+        busy = true; error = nil; message = nil
+        Task {
+            do {
+                let data = try await store.memoryBackupData(tripID: trip.id)
+                file = .init(data: data)
+                filename = TripBackup.filename(trip.name)
+                exporting = true
+            } catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+
     private func confirm(_ preview: ImportPreview) {
         busy = true; error = nil
         let decision: ImportDecision = preview.disposition == .conflict ? .keepBoth : preview.disposition == .previouslyDeleted ? .restoreDeleted : .confirmNew

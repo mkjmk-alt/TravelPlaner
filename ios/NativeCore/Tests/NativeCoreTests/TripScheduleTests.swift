@@ -16,31 +16,163 @@ final class TripScheduleTests: XCTestCase {
         XCTAssertFalse(TripSchedule.validTime("09:30\r\n"))
         XCTAssertTrue(TripSchedule.validTime("09:30"))
     }
+
+    func testNearbyOrderKeepsDepartureAndMealsAndUsesExistingTimeSlots() throws {
+        let lunch = ["id": "lunch", "category": "식비", "time": "12:00", "lat": 0, "lng": 10] as [String: Any]
+        let note = ["id": "note", "name": "예약 메모", "time": "10:30"]
+        let original = try nearbyTrip([
+            nearbyPlace("start", 0, "09:00"), nearbyPlace("far", 3, "10:00"), note,
+            nearbyPlace("near", "1", "11:00"), lunch, nearbyPlace("last", 13, "13:00"),
+            nearbyPlace("next", 11, "14:00")
+        ])
+        let preview = try NearbyScheduleOrder(trip: original, day: 1)
+        XCTAssertNil(preview.unavailable)
+        XCTAssertEqual(preview.missingCount, 1)
+        XCTAssertLessThan(preview.afterMeters, preview.beforeMeters)
+        XCTAssertEqual(preview.rows.map(\.previousIndex), [0, 3, 2, 1, 4, 6, 5])
+        XCTAssertEqual(preview.rows.map { $0.item["time"] as? String }, ["09:00", "10:00", "10:30", "11:00", "12:00", "13:00", "14:00"])
+        XCTAssertEqual(try jsonValue(preview.rows[4].item), try jsonValue(lunch))
+        XCTAssertEqual(preview.rows[1].item["memo"] as? String, "near memo")
+
+        let sorted = try TripSchedule.apply(.applyNearbyOrder(preview), to: original)
+        XCTAssertTrue(TripSchedule.usesDistanceOrder(in: .day(1), trip: sorted))
+        XCTAssertEqual(try jsonValue(sorted.days[1]), try jsonValue(original.days[1]))
+        XCTAssertThrowsError(try TripSchedule.apply(.applyNearbyOrder(preview), to: sorted))
+        XCTAssertTrue(preview.canUndo(in: sorted))
+        let restored = try TripSchedule.apply(.undoNearbyOrder(preview), to: sorted)
+        XCTAssertEqual(try jsonValue(restored.days), try jsonValue(original.days))
+    }
+
+    func testNearbyOrderRejectsStaleEditsAndRetainsVisitOrderOnMemoEditAndAppend() throws {
+        let original = try nearbyTrip([nearbyPlace("start", 0, "09:00"), nearbyPlace("far", 3, "10:00"), nearbyPlace("near", 1, "11:00")])
+        let preview = try NearbyScheduleOrder(trip: original, day: 1)
+        let edit = ScheduleChange.edit(section: .day(1), key: .string("near"), draft: .init(name: "near", time: "06:30"))
+        let edited = try TripSchedule.apply(edit, to: original)
+        XCTAssertThrowsError(try TripSchedule.apply(.applyNearbyOrder(preview), to: edited))
+
+        let sorted = try TripSchedule.apply(.applyNearbyOrder(preview), to: original)
+        let updated = try TripSchedule.apply(
+            .edit(section: .day(1), key: .string("near"), draft: .init(name: "near", time: "10:00", memo: "수정")),
+            to: sorted
+        )
+        XCTAssertFalse(preview.canUndo(in: updated))
+        XCTAssertThrowsError(try TripSchedule.apply(.undoNearbyOrder(preview), to: updated))
+        let id = UUID().uuidString
+        let added = try TripSchedule.apply(.add(section: .day(1), id: id, draft: .init(name: "new", time: "07:00")), to: updated)
+        XCTAssertEqual(try TripSchedule.itemsInVisitOrder(in: .day(1), trip: added).compactMap { $0["id"] as? String }, ["start", "near", "far", id])
+    }
+
+    func testTimeEditReordersTheDayAndMapAfterNearbySort() throws {
+        let hotel = nearbyPlace("hotel", 0, "09:00").merging(["routeOrderFixed": true]) { _, new in new }
+        let original = try nearbyTrip([
+            hotel, nearbyPlace("far", 3, "10:00"), nearbyPlace("near", "1", "11:00")
+        ])
+        let preview = try NearbyScheduleOrder(trip: original, day: 1)
+        let sorted = try TripSchedule.apply(.applyNearbyOrder(preview), to: original)
+        let saved = try TripSchedule.apply(
+            .edit(section: .day(1), key: .string("far"), draft: .init(name: "far", time: "09:30")),
+            to: sorted
+        )
+        let reloaded = try TripDocument(data: saved.encoded())
+        let items = try TripSchedule.itemsInVisitOrder(in: .day(1), trip: reloaded)
+        XCTAssertEqual(items.compactMap { $0["id"] as? String }, ["hotel", "far", "near"])
+        XCTAssertEqual(items.compactMap { $0["time"] as? String }, ["09:00", "09:30", "10:00"])
+        XCTAssertTrue(TripSchedule.isRouteOrderFixed(items[0]))
+        XCTAssertFalse(TripSchedule.usesDistanceOrder(in: .day(1), trip: reloaded))
+        XCTAssertFalse(preview.canUndo(in: reloaded))
+        XCTAssertEqual(try jsonValue(reloaded.days[1]), try jsonValue(original.days[1]))
+        let projection = TripMapProjection.make(trip: reloaded, saved: [], resolved: [:], sections: [.day(1)])
+        XCTAssertEqual(projection.routes.first?.markers.compactMap(\.itemKey), [.string("hotel"), .string("far"), .string("near")])
+    }
+
+    func testNearbyOrderKeepsFixedHotelDepartureReturnAndIntermediateStop() throws {
+        let departure = nearbyPlace("hotel-start", 0, "09:00").merging(["routeOrderFixed": true]) { _, new in new }
+        let returnToHotel = nearbyPlace("hotel-end", 0, "19:00").merging(["routeOrderFixed": true]) { _, new in new }
+        let appointment = nearbyPlace("appointment", 2, "12:00").merging(["routeOrderFixed": true]) { _, new in new }
+        let original = try nearbyTrip([
+            departure, nearbyPlace("far-morning", 4, "11:00"), nearbyPlace("near-morning", 1, "10:00"), appointment,
+            nearbyPlace("far-afternoon", 9, "17:00"), nearbyPlace("near-afternoon", 3, "11:30"), returnToHotel
+        ], distanceOrdered: true)
+        let preview = try NearbyScheduleOrder(trip: original, day: 1)
+        XCTAssertEqual(preview.rows.map(\.previousIndex), [0, 2, 1, 3, 5, 4, 6])
+        for (index, fixed) in [(0, departure), (3, appointment), (6, returnToHotel)] {
+            XCTAssertEqual(try jsonValue(preview.rows[index].item), try jsonValue(fixed))
+        }
+        XCTAssertEqual(preview.rows[1].item["time"] as? String, "10:00")
+        XCTAssertEqual(preview.rows[4].item["time"] as? String, "11:30")
+
+        let sorted = try TripSchedule.apply(.applyNearbyOrder(preview), to: original)
+        let unlocked = try TripSchedule.apply(.setRouteOrderFixed(section: .day(1), key: .string("hotel-end"), fixed: false), to: sorted)
+        let items = try TripSchedule.items(in: .day(1), trip: unlocked)
+        XCTAssertTrue(TripSchedule.isRouteOrderFixed(items[0]))
+        XCTAssertFalse(TripSchedule.isRouteOrderFixed(items[6]))
+        XCTAssertEqual(items[6]["time"] as? String, "19:00")
+        XCTAssertFalse(preview.canUndo(in: unlocked))
+        let relocked = try TripSchedule.apply(.setRouteOrderFixed(section: .day(1), key: .string("hotel-end"), fixed: true), to: unlocked)
+        let afterReload = try TripDocument(data: relocked.encoded())
+        XCTAssertEqual(try jsonValue(afterReload.days[0]), try jsonValue(sorted.days[0]))
+    }
+
+    func testNearbyOrderUsesFreshGoogleReferencesWithoutSavingTheirCoordinates() throws {
+        let google = ["id": "near", "name": "near", "time": "11:00", "nativePlaceSource": "google", "placeId": "google-near"]
+        let now = Date()
+        let place = ResolvedPlace(placeID: "google-near", coordinate: try Coordinate(latitude: 0, longitude: 1),
+                                  displayName: "near", address: "", attribution: [], fetchedAt: now)
+        let original = try nearbyTrip([nearbyPlace("start", 0, "09:00"), nearbyPlace("far", 3, "10:00"), google])
+        let resolved = [place.placeID: place]
+        XCTAssertEqual(try NearbyScheduleOrder(trip: original, day: 1, resolved: resolved, now: now.addingTimeInterval(300)).unavailable, .tooFewLocations)
+        let preview = try NearbyScheduleOrder(trip: original, day: 1, resolved: resolved, now: now)
+        let sorted = try TripSchedule.apply(.applyNearbyOrder(preview), to: original)
+        let rows = try TripSchedule.itemsInVisitOrder(in: .day(1), trip: sorted)
+        XCTAssertEqual(rows[1]["placeId"] as? String, place.placeID)
+        XCTAssertNil(rows[1]["lat"])
+        XCTAssertNil(rows[1]["lng"])
+        XCTAssertEqual(rows[1]["time"] as? String, "10:00")
+    }
+
+    private func nearbyPlace(_ id: String, _ longitude: Any, _ time: String) -> [String: Any] {
+        ["id": id, "name": id, "lat": 0, "lng": longitude, "time": time, "memo": "\(id) memo"]
+    }
+
+    private func nearbyTrip(_ items: [[String: Any]], distanceOrdered: Bool = false) throws -> TripDocument {
+        var raw = try fixture().raw
+        var days = try XCTUnwrap(raw["itinerary"] as? [[String: Any]])
+        days[0]["items"] = items
+        if distanceOrdered { days[0]["orderMode"] = "distance" }
+        raw["itinerary"] = days
+        return try TripDocument(data: jsonValue(raw))
+    }
     func fixture() throws -> TripDocument { try TripDocument(data: contractBytes("schedule-edit.json")) }
     let draft = PlaceDraft(name: "새 이름", displayName: "표시", loc: "주소", time: "10:30", memo: "변경 메모", emoji: "✈️")
 
-    func testTypedIDsAndFixedSequencePreserveOtherFields() throws {
+    func testTypedIDsAndChronologicalOrderPreserveOtherFields() throws {
         let original = try fixture()
         let originalBytes = try original.encoded()
-        let edited = try TripSchedule.apply(.edit(section: .day(1), key: .integer(1), draft: draft), to: original)
-        let moved = try TripSchedule.apply(.move(section: .day(1), key: .integer(1), to: .reserve), to: edited)
+        let placeID = ItemKey.integer(1)
+        let edited = try TripSchedule.apply(.edit(section: .day(1), key: placeID, draft: draft), to: original)
+        let moved = try TripSchedule.apply(.move(section: .day(1), key: placeID, to: .reserve), to: edited)
         let expected = try JSONSerialization.jsonObject(with: contractBytes("schedule-expected.json")) as! [String: Any]
         let days = try TripSchedule.items(in: .day(1), trip: moved)
         let reserve = try TripSchedule.items(in: .reserve, trip: moved)
         XCTAssertEqual(try jsonValue(days.map { $0["id"]! }), try jsonValue(expected["day1IDs"]!))
-        XCTAssertEqual(try jsonValue(reserve.map { $0["id"]! }), try jsonValue(expected["reserveIDs"]!))
+        XCTAssertEqual(try reserve.map { try ItemKey(json: XCTUnwrap($0["id"])) }, [placeID, .string("reserve")])
+        let movedItem = try XCTUnwrap(reserve.first { item in
+            item["id"].flatMap { try? ItemKey(json: $0) } == placeID
+        })
         for (key, expectedKey) in [("name", "movedName"), ("time", "movedTime"), ("memo", "movedMemo")] {
-            XCTAssertEqual(reserve.last?[key] as? String, expected[expectedKey] as? String)
+            XCTAssertEqual(movedItem[key] as? String, expected[expectedKey] as? String)
         }
-        let originalItem = try TripSchedule.items(in: .day(1), trip: original)[0]
+        let originalItem = try XCTUnwrap(TripSchedule.items(in: .day(1), trip: original).first { item in
+            item["id"].flatMap { try? ItemKey(json: $0) } == placeID
+        })
         for key in ["lat", "lng", "reservationNumber", "reservationUrl", "futureField"] {
-            XCTAssertEqual(try jsonValue(reserve.last![key]!), try jsonValue(originalItem[key]!))
+            XCTAssertEqual(try jsonValue(XCTUnwrap(movedItem[key])), try jsonValue(XCTUnwrap(originalItem[key])))
         }
         for key in ["expenses", "futureRoot", "createdAt"] {
             XCTAssertEqual(try jsonValue(moved.raw[key]!), try jsonValue(original.raw[key]!))
         }
         XCTAssertEqual(try original.encoded(), originalBytes)
-        XCTAssertThrowsError(try TripSchedule.apply(.move(section: .day(1), key: .integer(1), to: .reserve), to: moved))
+        XCTAssertThrowsError(try TripSchedule.apply(.move(section: .day(1), key: placeID, to: .reserve), to: moved))
     }
 
     func testAddDeleteShiftSortAndNoOps() throws {

@@ -17,14 +17,63 @@ public struct SettlementExpense: Codable, Equatable, Identifiable {
     public let amountKRW: Int
     public let payerID: String
     public let participantIDs: [String]
+    public let participantIdsExplicit: Bool?
 
-    public init(id: String, amount: Double, currency: String, amountKRW: Int, payerID: String, participantIDs: [String]) {
+    public init(id: String, amount: Double, currency: String, amountKRW: Int, payerID: String, participantIDs: [String],
+                participantIdsExplicit: Bool? = nil) {
         self.id = id
         self.amount = amount
         self.currency = currency
         self.amountKRW = amountKRW
         self.payerID = payerID
         self.participantIDs = participantIDs
+        self.participantIdsExplicit = participantIdsExplicit
+    }
+}
+
+public enum ExpenseSplitAction {
+    case selectPayer(String)
+    case toggleParticipant(String)
+
+    var personID: String {
+        switch self {
+        case .selectPayer(let id), .toggleParticipant(let id): return id
+        }
+    }
+}
+
+public struct ExpenseSplit: Equatable {
+    public let payerID: String
+    public let participantIDs: [String]
+
+    fileprivate init(payerID: String, participantIDs: [String]) {
+        self.payerID = payerID
+        self.participantIDs = participantIDs
+    }
+
+    public func applying(_ action: ExpenseSplitAction) -> ExpenseSplit {
+        switch action {
+        case .selectPayer(let id):
+            return ExpenseSplit(payerID: id, participantIDs: participantIDs)
+        case .toggleParticipant(let id):
+            if participantIDs.contains(id) {
+                guard participantIDs.count > 1 else { return self }
+                return ExpenseSplit(payerID: payerID, participantIDs: participantIDs.filter { $0 != id })
+            }
+            return ExpenseSplit(payerID: payerID, participantIDs: participantIDs + [id])
+        }
+    }
+
+    public func shares(amountKRW: Int) -> [String: Int] {
+        let base = max(0, amountKRW) / participantIDs.count
+        let remainder = max(0, amountKRW) % participantIDs.count
+        return Dictionary(uniqueKeysWithValues: participantIDs.enumerated().map { index, id in
+            (id, base + (index < remainder ? 1 : 0))
+        })
+    }
+
+    public var storedFields: [String: Any] {
+        ["payerId": payerID, "participantIds": participantIDs, "participantIdsExplicit": true]
     }
 }
 
@@ -117,15 +166,25 @@ public enum ExpenseSettlement {
         return result
     }
 
+    public static func normalizeSplit(
+        payerID: String, participantIDs: [String], explicit: Bool, participants: [SettlementParticipant]
+    ) -> ExpenseSplit {
+        let known = Set(normalizeParticipants(participants).map(\.id))
+        let trimmedPayer = payerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payer = known.contains(trimmedPayer) ? trimmedPayer : "self"
+        var seen = Set<String>()
+        var ids = participantIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { known.contains($0) && seen.insert($0).inserted }
+        if ids.isEmpty || (!explicit && !ids.contains(payer)) { ids.append(payer) }
+        return ExpenseSplit(payerID: payer, participantIDs: ids)
+    }
+
     public static func normalizeExpense(_ expense: SettlementExpense, participants: [SettlementParticipant]) -> SettlementExpense {
-        let people = normalizeParticipants(participants)
-        let known = Set(people.map(\.id))
-        let payer = known.contains(expense.payerID.trimmingCharacters(in: .whitespacesAndNewlines)) ? expense.payerID : "self"
-        var ids: [String] = []
-        for id in expense.participantIDs where known.contains(id) && !ids.contains(id) { ids.append(id) }
-        if ids.isEmpty { ids = [payer] }
-        if !ids.contains(payer) { ids.append(payer) }
-        return SettlementExpense(id: expense.id, amount: expense.amount, currency: expense.currency, amountKRW: max(0, expense.amountKRW), payerID: payer, participantIDs: ids)
+        let split = normalizeSplit(payerID: expense.payerID, participantIDs: expense.participantIDs,
+                                   explicit: expense.participantIdsExplicit == true, participants: participants)
+        return SettlementExpense(id: expense.id, amount: expense.amount, currency: expense.currency,
+                                 amountKRW: max(0, expense.amountKRW), payerID: split.payerID,
+                                 participantIDs: split.participantIDs, participantIdsExplicit: expense.participantIdsExplicit)
     }
 
     public static func calculate(expenses: [SettlementExpense], participants: [SettlementParticipant]) -> SettlementSummary {
@@ -141,10 +200,9 @@ public enum ExpenseSettlement {
             total += expense.amountKRW
             count += 1
             paid[expense.payerID, default: 0] += expense.amountKRW
-            let base = expense.amountKRW / expense.participantIDs.count
-            let remainder = expense.amountKRW - base * expense.participantIDs.count
-            for (index, id) in expense.participantIDs.enumerated() {
-                shares[id, default: 0] += base + (index < remainder ? 1 : 0)
+            let split = ExpenseSplit(payerID: expense.payerID, participantIDs: expense.participantIDs)
+            for (id, share) in split.shares(amountKRW: expense.amountKRW) {
+                shares[id, default: 0] += share
             }
         }
 

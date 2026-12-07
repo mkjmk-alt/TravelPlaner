@@ -37,6 +37,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.travelplaner.app.nativepreview
+        DEVELOPMENT_TEAM: P3QCXGPNU9
+        ENABLE_DEBUG_DYLIB: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -46,10 +48,20 @@ targets:
     info:
       path: NativePreview/Info.plist
       properties:
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.travelplaner.app.nativepreview.flight-status
+        UIBackgroundModes:
+          - fetch
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         TripPlotMapsAPIKey: $(TRIPPLOT_MAPS_API_KEY)
-        NSLocationWhenInUseUsageDescription: 현재 위치 버튼을 누르면 지도에서 내 위치를 확인합니다. 위치를 여행 기록으로 자동 저장하지 않습니다.
+        TripPlotWebURL: $(TRIPPLOT_NATIVE_WEB_URL)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.travelplaner.app.nativepreview
+            CFBundleURLSchemes:
+              - travelplaner
+        NSLocationWhenInUseUsageDescription: 현재 위치를 지도에 표시하거나 지금 영업 중인 주변 장소를 찾을 때 위치를 사용합니다.
   TripPlotNativePreviewUITests:
     type: bundle.ui-testing
     platform: iOS

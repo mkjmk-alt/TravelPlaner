@@ -61,13 +61,20 @@ final class TripImportTests: XCTestCase {
     }
     func testScheduleUsesFreshRecordAndPersistsAfterReopen() throws {
         let url = try temporaryStore(); let trip = try TripBackup.decode(contractBytes("schedule-edit.json")).trip
+        let placeID = ItemKey.integer(1)
         do {
             let repository = try TripRepository(url: url); try repository.save(trip)
-            _ = try repository.applySchedule(tripID: trip.id, change: .move(section: .day(1), key: .integer(1), to: .reserve))
-            _ = try repository.applySchedule(tripID: trip.id, change: .edit(section: .reserve, key: .integer(1), draft: .init(name: "보존", time: "13:30", memo: "재실행")))
+            _ = try repository.applySchedule(tripID: trip.id, change: .move(section: .day(1), key: placeID, to: .reserve))
+            _ = try repository.applySchedule(tripID: trip.id, change: .edit(section: .reserve, key: placeID, draft: .init(name: "보존", time: "13:30", memo: "재실행")))
         }
         let restored = try XCTUnwrap(TripRepository(url: url).list().first)
-        XCTAssertEqual(try TripSchedule.items(in: .reserve, trip: restored).last?["memo"] as? String, "재실행")
+        let reserve = try TripSchedule.items(in: .reserve, trip: restored)
+        XCTAssertEqual(try reserve.map { try ItemKey(json: XCTUnwrap($0["id"])) }, [placeID, .string("reserve")])
+        let restoredItem = try XCTUnwrap(reserve.first { item in
+            item["id"].flatMap { try? ItemKey(json: $0) } == placeID
+        })
+        XCTAssertEqual(restoredItem["memo"] as? String, "재실행")
+        XCTAssertEqual(restoredItem["time"] as? String, "13:30")
         XCTAssertEqual(try jsonValue(restored.raw["expenses"]!), try jsonValue(trip.raw["expenses"]!))
     }
     func testOriginalCoreDataModelMigrationPreservesPayloadAndRecoveryCopy() throws {
