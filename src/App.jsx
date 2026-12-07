@@ -1934,7 +1934,6 @@ function App() {
     const normalizedKey = JSON.stringify(normalizedState);
 
     // Reconcile navigation with the trips available to the current session.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (normalizedState.rootTab !== mobileRootTab) setMobileRootTab(normalizedState.rootTab);
     if (normalizedState.viewMode !== viewMode) setViewMode(normalizedState.viewMode);
     if (normalizedState.activeTripId !== activeTripId) setActiveTripId(normalizedState.activeTripId);
@@ -1996,7 +1995,6 @@ function App() {
   useEffect(() => {
     const cleanedTrips = (trips || []).filter(trip => !trip.localOnly);
     if (cleanedTrips.length === (trips || []).length) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTrips(cleanedTrips);
     writeStoredJson(LOCAL_SYNC_TRIPS_KEY, cleanedTrips);
   }, [trips]);
@@ -2029,7 +2027,6 @@ function App() {
     if (!authResolved || !readStoredJson(ACCOUNT_DELETE_PENDING_STORAGE_KEY, false)) return;
     if (session) {
       // Open the destructive confirmation only after the requested account is authenticated.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setShowAuthModal(false);
       setShowAccountDeleteModal(true);
     } else if (!showAuthModal) {
@@ -2042,7 +2039,6 @@ function App() {
   // Reset activeDay when trip changes
   useEffect(() => {
     // Intentionally reset the selected day when switching trips.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setActiveDay(null);
     setItineraryFilter(null);
     setPinPlacementEnabled(false);
@@ -2063,7 +2059,6 @@ function App() {
   // Reset the custom itinerary name when the selected place changes
   useEffect(() => {
     // Keep the custom label in sync with the selected place.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setItineraryDisplayName(selectedPlace?.displayName || '');
     setItineraryEmoji(selectedPlace?.emoji || '📍');
   }, [selectedPlace]);
@@ -2429,7 +2424,7 @@ function App() {
     session,
     isReady: coordinatesReady && Boolean(map) && shouldRenderMapPane({ isBottomNavigationViewport, mapVisible: mobileRootPresentation.mapVisible })
   });
-  const budgetSettings = activeTrip?.budgetSettings || { limitKRW: 1000000, travelCurrency: 'USD', exchangeRates: {}, categoryBudgets: {} };
+  const budgetSettings = useMemo(() => activeTrip?.budgetSettings || { limitKRW: 1000000, travelCurrency: 'USD', exchangeRates: {}, categoryBudgets: {} }, [activeTrip?.budgetSettings]);
   const expenses = useMemo(() => activeTrip?.expenses || [], [activeTrip]);
   const settlementParticipants = useMemo(() => normalizeSettlementParticipants(activeTrip?.settlementParticipants), [activeTrip]);
   const createTripDayCount = useMemo(() => {
