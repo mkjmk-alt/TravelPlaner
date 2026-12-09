@@ -4,7 +4,7 @@ import { ChevronDown, X } from 'lucide-react';
 import { safePlaceLink } from './placeBusinessDetails.js';
 
 export default function ItineraryEditDialog({
-  draft, placeLabel, placeAddress, title = '일정 편집', submitLabel = '저장',
+  draft, placeLabel, placeAddress, googleAttribution, title = '일정 편집', submitLabel = '저장',
   trips, days, timePicker, onChange, onClose, onSave
 }) {
   const dialogRef = useRef(null);
@@ -61,6 +61,7 @@ export default function ItineraryEditDialog({
             <h2 id={titleId}>{title}</h2>
             <p title={placeLabel}>{placeLabel}</p>
             {placeAddress && <p title={placeAddress}>{placeAddress}</p>}
+            {googleAttribution && <small className="itinerary-name-attribution" translate="no">Google Maps</small>}
           </div>
           <button type="button" autoFocus className="itinerary-edit-close" aria-label={`${title} 창 닫기`} onClick={onClose}>
             <X size={20} aria-hidden="true" />

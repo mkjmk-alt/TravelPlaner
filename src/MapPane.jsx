@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import PlaceBusinessDetails from './PlaceBusinessDetails.jsx';
 import { GoogleMap, useJsApiLoader, OverlayViewF, InfoWindow, Polyline } from '@react-google-maps/api';
 import { AlertCircle, Heart, LocateFixed, MapPin, Menu, PlusCircle } from 'lucide-react';
@@ -93,12 +93,7 @@ const mapOptions = {
   ]
 };
 
-export default function MapPane({ mapData = {}, mapView = {}, actions = {}, formComponents = {} }) {
-  const { savedPlaceEntries = [], userLocation, activeDay, itinerary = [], reserveItems = [], searchResult, dayColors = [] } = mapData;
-  const { showFullRoute = false, showAllItineraryMarkers = false, pinPlacementEnabled = false, selectedPlace, useFloatingPlacePanel = false, windowWidth = 1024, sidebarOpen = true, activeTripId, isReadOnlyTrip = false, itineraryDisplayName = '', itineraryEmoji = '📍', itineraryTime = '' } = mapView;
-  const { onMapLoad, onMapUnmount, onMapClick, onTogglePinPlacement, onSelectedPlaceChange, onEditItineraryPlace, onMyLocation, onOpenSidebar, onToggleFavorite, isFavorite, onActiveDayChange, onItineraryDisplayNameChange, onItineraryEmojiChange, onItineraryTimeChange, onAddToItinerary } = actions;
-  const { ItineraryEmojiPicker, PremiumTimeInput } = formComponents;
-  const parseDay = (day) => parseInt(String(day).replace(/[^0-9]/g, '')) || 0;
+function useGoogleMaps() {
   const runtimeConfig = typeof window !== 'undefined' ? window.__TRAVELPLANER_CONFIG__ || {} : {};
   const apiKey = runtimeConfig.googleMapsApiKey || import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
   const { isLoaded, loadError } = useJsApiLoader({
@@ -107,7 +102,24 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
     libraries: MAP_LIBRARIES,
     language: 'ko'
   });
-  const mapAvailability = getMapAvailability({ apiKey, isLoaded, loadError });
+  return { apiKey, isLoaded, loadError };
+}
+
+export function SavedPlacesMapLoader({ onLoad }) {
+  const { isLoaded } = useGoogleMaps();
+  useEffect(() => {
+    if (isLoaded) onLoad(window.google?.maps);
+  }, [isLoaded, onLoad]);
+  return null;
+}
+
+export default function MapPane({ mapData = {}, mapView = {}, actions = {}, formComponents = {} }) {
+  const { savedPlaceEntries = [], userLocation, activeDay, itinerary = [], reserveItems = [], searchResult, dayColors = [] } = mapData;
+  const { showFullRoute = false, showAllItineraryMarkers = false, pinPlacementEnabled = false, selectedPlace, useFloatingPlacePanel = false, windowWidth = 1024, sidebarOpen = true, activeTripId, isReadOnlyTrip = false, itineraryDisplayName = '', itineraryEmoji = '📍', itineraryTime = '' } = mapView;
+  const { onMapLoad, onMapUnmount, onMapClick, onTogglePinPlacement, onSelectedPlaceChange, onEditItineraryPlace, onMyLocation, onOpenSidebar, onToggleFavorite, isFavorite, onActiveDayChange, onItineraryDisplayNameChange, onItineraryEmojiChange, onItineraryTimeChange, onAddToItinerary } = actions;
+  const { ItineraryEmojiPicker, PremiumTimeInput } = formComponents;
+  const parseDay = (day) => parseInt(String(day).replace(/[^0-9]/g, '')) || 0;
+  const mapAvailability = getMapAvailability(useGoogleMaps());
   const routeSettings = normalizeRouteSettings(mapView.routeSettings);
   const showAllMarkers = showFullRoute || showAllItineraryMarkers;
   const { getPoint = getRoutePoint, routeGroups = [] } = mapData;

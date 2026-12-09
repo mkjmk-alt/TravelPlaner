@@ -1,4 +1,4 @@
-export const getGooglePlaceID = (place) => [place?.googlePlaceId, place?.placeId]
+export const getGooglePlaceID = (place) => [place?.googlePlaceId, place?.placeId, place?.place_id]
   .find(value => typeof value === 'string' && value.trim() && value.trim().length <= 1024)?.trim();
 
 export function safePlaceLink(value) {

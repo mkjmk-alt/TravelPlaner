@@ -24,7 +24,8 @@ import { getJournalEntries, getTravelDetails } from './travelMemory';
 import { calculateSettlement, createExpensePayerSelection, getNextExpensePayerIndex, normalizeExpenseParticipants, normalizeSettlementParticipants } from './expenseSettlement';
 import { createCashWallet, getCashWalletCreationCurrency, removeCashWalletState } from './cashWallets';
 import { buildItineraryRouteGroups, getRoutePoint, normalizeRouteSettings, ROUTE_SETTINGS_STORAGE_KEY } from './itineraryRoutes';
-import { getSavedPlaceEntries } from './savedPlacePresentation.js';
+import { getSavedPlaceEntries, getSavedPlacePresentation } from './savedPlacePresentation.js';
+import SavedPlaceRow from './SavedPlaceRow.jsx';
 import ItineraryEditDialog from './ItineraryEditDialog.jsx';
 import ItineraryPlaceName from './ItineraryPlaceName.jsx';
 import { getItineraryDisplayName, getItineraryNameLookupID, getItineraryPlaceLabel } from './itineraryPlaceName.js';
@@ -50,6 +51,7 @@ import './index.css';
 
 // --- CONFIGURATION ---
 const LazyMapPane = lazy(() => import('./MapPane.jsx'));
+const LazySavedPlacesMapLoader = lazy(() => import('./MapPane.jsx').then(module => ({ default: module.SavedPlacesMapLoader })));
 const LazyTravelMemoryPanel = lazy(() => import('./TravelMemoryPanel.jsx'));
 const LazyTripManagementPanel = lazy(() => import('./TripManagementPanel.jsx'));
 const LazyExpenseComparison = lazy(() => import('./ExpenseComparison.jsx'));
@@ -2611,6 +2613,7 @@ function App() {
     }
   };
 
+  const [savedPlacesMaps, setSavedPlacesMaps] = useState(null);
   const savedPlaceEntries = useMemo(() => getSavedPlaceEntries(favorites, getPoint), [favorites, getPoint]);
   const groupedFavorites = useMemo(() => {
     const groups = Object.create(null);
@@ -3927,12 +3930,12 @@ function App() {
     openItinerary();
   };
 
-  const startSchedulingSavedPlace = (place) => {
+  const startSchedulingSavedPlace = (place, preview) => {
     const trip = trips.find(candidate => candidate.id === activeTripId) || tripGroups[0]?.trips[0];
     if (!trip || isReadOnlyTrip) return;
     const days = trip.itinerary || [];
     const day = days.some(plan => parseDay(plan.day) === activeDay) ? activeDay : parseDay(days[0]?.day) || 'reserve';
-    setSavedScheduleDraft({ tripId: trip.id, originalPlace: place, day, time: day === 'reserve' ? '' : '09:00',
+    setSavedScheduleDraft({ tripId: trip.id, originalPlace: place, preview, day, time: day === 'reserve' ? '' : '09:00',
       displayName: '', routeOrderFixed: false, reservationNumber: '', reservationUrl: '', menuURL: '', memo: '' });
   };
 
@@ -5895,6 +5898,11 @@ function App() {
             {/* --- FAVORITES MODE --- */}
             {viewMode === 'favorites' && (
               <>
+                {!savedPlacesMaps && !window.google?.maps?.places?.Place && savedPlaceEntries.some(({ place }) => getSavedPlacePresentation(place).lookupID) && (
+                  <Suspense fallback={null}>
+                    <LazySavedPlacesMapLoader onLoad={setSavedPlacesMaps} />
+                  </Suspense>
+                )}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px' }}>
                   <h2 className="menu-section-title">저장한 장소</h2>
                 </div>
@@ -5945,44 +5953,16 @@ function App() {
 
                                   {expandedRegions[regionKey] && (
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px 0 0 8px' }}>
-                                      {places.map(({ place, address, name, position }, index) => (
-                                        <div
-                                          key={`fav-list-${place.id ?? place.placeId ?? index}`}
-                                          onClick={() => {
-                                            openMemoryPlace({ ...place, name, address });
-                                          }}
-                                          style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '10px', backgroundColor: selectedPlace?.name === name ? '#fef2f2' : 'transparent', borderRadius: '12px', cursor: position || getGooglePlaceID(place) ? 'pointer' : 'default', border: '1px solid transparent' }}
-                                        >
-                                          <div style={{ width: '42px', height: '42px', backgroundColor: 'white', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '21px', border: '1px solid #f3f4f6', flexShrink: 0 }}>{place.emoji || '📍'}</div>
-                                          <div style={{ flex: 1, minWidth: 0 }}>
-                                            <h3 style={{ fontSize: '13px', fontWeight: '800', color: '#111827', margin: '0 0 4px 0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</h3>
-                                            <p style={{ fontSize: '10px', fontWeight: '700', color: '#9ca3af', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{address || '주소 정보 없음'}</p>
-                                            <PlaceBusinessDetails place={{ ...place, name, loc: address }} />
-                                          </div>
-                                          <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                                            {trips.length > 0 && !isReadOnlyTrip && (
-                                              <button
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  startSchedulingSavedPlace({ ...place, name, loc: address, address });
-                                                }}
-                                                style={{ padding: '8px', backgroundColor: '#eff6ff', border: 'none', color: '#3b82f6', borderRadius: '9px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                                type="button"
-                                                aria-label={`${name} 일정에 추가`}
-                                                title="일정에 추가"
-                                              >
-                                                <Plus size={16} />
-                                              </button>
-                                            )}
-                                            <button
-                                              onClick={(e) => { e.stopPropagation(); saveFavorites(favorites.filter(favorite => favorite !== place)); }}
-                                              style={{ padding: '8px', backgroundColor: '#fef2f2', border: 'none', color: '#ef4444', borderRadius: '9px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                                              title="즐겨찾기에서 제거"
-                                            >
-                                              <Heart size={16} fill="currentColor" />
-                                            </button>
-                                          </div>
-                                        </div>
+                                      {places.map((entry, index) => (
+                                        <SavedPlaceRow
+                                          key={`fav-list-${entry.place.id ?? entry.place.placeId ?? index}`}
+                                          entry={entry}
+                                          maps={savedPlacesMaps || window.google?.maps}
+                                          selected={selectedPlace?.name === entry.name}
+                                          onOpen={() => openMemoryPlace({ ...entry.place, name: entry.name, address: entry.address })}
+                                          onSchedule={trips.length > 0 && !isReadOnlyTrip ? startSchedulingSavedPlace : undefined}
+                                          onRemove={() => saveFavorites(favorites.filter(favorite => favorite !== entry.place))}
+                                        />
                                       ))}
                                     </div>
                                   )}
@@ -7633,8 +7613,9 @@ function App() {
       {savedScheduleDraft && !isReadOnlyTrip && (
         <ItineraryEditDialog
           draft={savedScheduleDraft}
-          placeLabel={itineraryPlaceLabel(savedScheduleDraft.originalPlace)}
-          placeAddress={savedScheduleDraft.originalPlace.loc}
+          placeLabel={savedScheduleDraft.preview.name}
+          placeAddress={savedScheduleDraft.preview.address}
+          googleAttribution={savedScheduleDraft.preview.fromGoogle}
           title="저장 장소를 일정에 추가"
           submitLabel="일정에 추가"
           trips={tripGroups.flatMap(group => group.trips)}
