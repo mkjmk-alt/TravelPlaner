@@ -5,6 +5,16 @@ const SAVED_PLACE_KEY = 'world_pro_fav_v1';
 
 const isPlainObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
+const savedPlaceAddress = entry => String(entry.loc || entry.location || entry.formatted_address || '').trim();
+const historicalSavedPlaceID = entry => entry.id || entry.placeId || entry.place_id;
+
+// The previous importer rejected exactly these references before assigning any sync record ID.
+export function previouslyUnrecognizedGoogleID(entry) {
+  if (!isPlainObject(entry) || historicalSavedPlaceID(entry) || savedPlaceAddress(entry)) return undefined;
+  const id = getGooglePlaceID(entry);
+  return id && id.length <= 200 ? id : undefined;
+}
+
 const canonicalize = (value) => {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (!isPlainObject(value)) return value;
@@ -77,8 +87,8 @@ export function convertLegacyUserStateRows(userID, rows, comparablePayload = (_t
         // A creator-only secret must never be copied into cross-device sync records.
         delete payload.sharedManagementToken;
       } else {
-        const place = String(entry.loc || entry.location || entry.formatted_address || '').trim();
-        const legacyID = entry.id || entry.placeId || entry.place_id;
+        const place = savedPlaceAddress(entry);
+        const legacyID = historicalSavedPlaceID(entry);
         const googleID = getGooglePlaceID(entry);
         if (!place && !legacyID && !googleID) {
           invalidEntries.push(describeInvalid(row.key, index, '저장 장소의 위치 또는 ID가 없습니다.'));

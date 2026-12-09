@@ -1,6 +1,7 @@
 import { normalizeSettlementParticipants } from '../expenseSettlement.js';
 import { getTravelDetails } from '../travelMemory.js';
-import { convertLegacyUserStateRows, hashLegacySnapshot } from './legacyUserStateImporter.js';
+import { getGooglePlaceID } from '../placeBusinessDetails.js';
+import { convertLegacyUserStateRows, hashLegacySnapshot, previouslyUnrecognizedGoogleID } from './legacyUserStateImporter.js';
 
 export const LOCAL_SYNC_TRIPS_KEY = 'travelplaner_sync_v2_local_trips';
 export const LOCAL_SYNC_SAVED_PLACES_KEY = 'travelplaner_sync_v2_local_saved_places';
@@ -86,4 +87,52 @@ export function excludeSyncRows(userID, rows, excludedKeys) {
       return !candidate || !excludedKeys.has(`${candidate.type}:${candidate.recordID}`);
     })
   }));
+}
+
+export async function prepareLegacyMigrationSources({ userID, cloudRows, deviceRows, localRows, remoteRecords,
+  fingerprint, marker, pendingKeys = new Set() }) {
+  const reviewed = new Set(Array.isArray(marker?.reviewedGooglePlaces) ? marker.reviewedGooglePlaces : []);
+  const represented = new Set();
+  const remoteKeys = new Set(remoteRecords.map(record => `${record.type}:${record.recordID}`));
+  for (const record of remoteRecords) {
+    if (record.type === 'savedPlace') {
+      represented.add(record.recordID); // Tombstones retain the original record ID.
+      represented.add(getGooglePlaceID(record.payload));
+    }
+  }
+
+  const references = [];
+  const collect = rows => rows.map(row => {
+    if (row.key !== LEGACY_SAVED_PLACES_KEY || !Array.isArray(row.value)) return row;
+    return { ...row, value: row.value.filter(entry => {
+      const id = previouslyUnrecognizedGoogleID(entry);
+      if (id) {
+        references.push({ id, entry });
+        return false;
+      }
+      if (entry?.id != null) represented.add(String(entry.id));
+      represented.add(getGooglePlaceID(entry));
+      return true;
+    }) };
+  });
+
+  const cloud = collect(cloudRows);
+  collect(deviceRows);
+  const currentLocal = collect(localRows);
+  const offered = references.filter(({ id }) =>
+    !reviewed.has(id) && !represented.has(id) && !pendingKeys.has(`savedPlace:${id}`));
+  // A change confined to the newly recoverable places must not reopen the original migration.
+  const ordinaryCloudFingerprint = await hashLegacySnapshot(cloud.map(({ key, value }) => ({ key, value })));
+  const ordinaryRowsReviewed = marker?.completed &&
+    (marker.legacyFingerprint === fingerprint || marker.ordinaryCloudFingerprint === ordinaryCloudFingerprint);
+  const legacyRows = ordinaryRowsReviewed ? [] : marker?.completed ? excludeSyncRows(userID, cloud, remoteKeys) : cloud;
+  if (offered.length) legacyRows.push({ key: LEGACY_SAVED_PLACES_KEY, value: offered.map(({ entry }) => entry) });
+  for (const { id } of references) reviewed.add(id);
+
+  return {
+    localRows: currentLocal,
+    legacyRows,
+    recoveredCount: new Set(offered.map(({ id }) => id)).size,
+    completionMarker: { completed: true, legacyFingerprint: fingerprint, ordinaryCloudFingerprint, reviewedGooglePlaces: [...reviewed] }
+  };
 }

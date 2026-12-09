@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { MAX_BACKUP_BYTES, planTripRestore, readTripBackup } from '../src/tripBackupImport.js';
 
 const base = { id: 'trip', name: '여행', itinerary: [{ day: 1, items: [] }] };
+test('restores day and reserve places named only by their display name', async () => {
+  const bytes = await readFile(new URL('../contracts/native/fixtures/display-name-backup.json', import.meta.url));
+  const { data } = await readTripBackup(new Blob([bytes]));
+  for (const item of [data.itinerary[0].items[0], data.reserveItems[0]]) {
+    assert.equal(item.name, '별칭');
+    assert.equal(item.googlePlaceId, 'g');
+    assert.deepEqual(item.extra, { nested: true });
+  }
+});
 test('same backup opens original, edited import or requests explicit restoration after deletion', async () => {
   const file = new Blob([JSON.stringify({ ...base, sharedManagementToken: 'excluded', sharedId: 'excluded' })]);
   const { data, digest } = await readTripBackup(file);

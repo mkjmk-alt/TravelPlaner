@@ -40,7 +40,7 @@ import { IndexedDBQueueStore } from './sync/indexedDBQueueStore.js';
 import {
   LOCAL_SYNC_BACKUP_PREFIX, LOCAL_SYNC_SAVED_PLACES_KEY, LOCAL_SYNC_TRIPS_KEY, LEGACY_SAVED_PLACES_KEY,
   LEGACY_TRIPS_KEY, SYNC_MIGRATION_COMPLETED_PREFIX, SYNC_CHECKPOINT_PREFIX, comparableSyncPayload,
-  createSyncCheckpoint, excludeSyncRows, getDefaultChecklist, planStartupSync, withSyncDisplayDefaults
+  createSyncCheckpoint, excludeSyncRows, getDefaultChecklist, planStartupSync, prepareLegacyMigrationSources, withSyncDisplayDefaults
 } from './sync/localSyncStorage.js';
 import { convertLegacyUserStateRows, hashLegacySnapshot } from './sync/legacyUserStateImporter.js';
 import { planCollectionChanges, syncRecordsUnchanged } from './sync/collectionChanges.js';
@@ -2154,9 +2154,11 @@ function App() {
         if (legacyError) throw legacyError;
         if (cancelled) return;
 
+        const migrationMarker = readStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${userID}`, null);
         const localTrips = readStoredJson(LOCAL_SYNC_TRIPS_KEY, readStoredJson(LEGACY_TRIPS_KEY, trips || []));
-        const localFavorites = readStoredJson(LOCAL_SYNC_SAVED_PLACES_KEY, readStoredJson(LEGACY_SAVED_PLACES_KEY, favorites || []));
-        const localRows = [
+        const localFavorites = readStoredJson(LOCAL_SYNC_SAVED_PLACES_KEY,
+          migrationMarker?.completed ? [] : readStoredJson(LEGACY_SAVED_PLACES_KEY, favorites || []));
+        const cachedRows = [
           { key: LEGACY_TRIPS_KEY, value: (Array.isArray(localTrips) ? localTrips : []).filter(trip => !trip?.localOnly).map(getPrivateCloudTrip) },
           { key: LEGACY_SAVED_PLACES_KEY, value: Array.isArray(localFavorites) ? localFavorites : [] }
         ];
@@ -2166,13 +2168,15 @@ function App() {
           { key: LEGACY_SAVED_PLACES_KEY, value: readStoredJson(LEGACY_SAVED_PLACES_KEY, []) }
         ];
         const legacyFingerprint = await hashLegacySnapshot([...legacyCloudRows, ...legacyDeviceSnapshotRows]);
-        const migrationMarker = readStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${userID}`, null);
-        const legacyRowsChanged = !migrationMarker?.completed || migrationMarker.legacyFingerprint !== legacyFingerprint;
         const keyOf = item => `${item.type}:${item.recordID}`;
         const remoteByKey = new Map(initialRemoteRecords.map(record => [keyOf(record), record]));
+        const pendingKeys = new Set(pendingConflicts.map(({ operation }) => keyOf(operation)));
+        const { localRows, legacyRows, completionMarker, recoveredCount } = await prepareLegacyMigrationSources({
+          userID, cloudRows: legacyCloudRows, deviceRows: legacyDeviceSnapshotRows, localRows: cachedRows,
+          remoteRecords: initialRemoteRecords, fingerprint: legacyFingerprint, marker: migrationMarker, pendingKeys
+        });
         const local = convertLegacyUserStateRows(userID, localRows, comparableSyncPayload);
         const duplicateKeys = new Set(local.duplicates.filter(item => !item.identical).map(keyOf));
-        const pendingKeys = new Set(pendingConflicts.map(({ operation }) => keyOf(operation)));
         const startupCandidates = local.records.filter(item => !duplicateKeys.has(keyOf(item)) && !pendingKeys.has(keyOf(item)));
         const checkpoint = readStoredJson(`${SYNC_CHECKPOINT_PREFIX}${userID}`, null);
         const startup = await planStartupSync(userID, checkpoint, startupCandidates, initialRemoteRecords);
@@ -2194,10 +2198,7 @@ function App() {
         }
         if (cancelled) return;
         const remoteRecords = [...remoteByKey.values()];
-        const legacyRowsForImport = !legacyRowsChanged ? [] : migrationMarker?.completed
-          ? excludeSyncRows(userID, legacyCloudRows, new Set(remoteByKey.keys()))
-          : legacyCloudRows;
-        const importRows = [...legacyRowsForImport, ...excludeSyncRows(userID, localRows, handledKeys)];
+        const importRows = [...legacyRows, ...excludeSyncRows(userID, localRows, handledKeys)];
         const preview = await repository.previewLegacyRows(userID, importRows, remoteRecords);
         pendingConflicts.forEach(({ operation, result }) => {
           const key = `${operation.type}:${operation.recordID}`;
@@ -2237,7 +2238,8 @@ function App() {
           setSyncMigration({
             userID,
             rows: importRows,
-            legacyFingerprint,
+            completionMarker,
+            recoveredCount,
             preview,
             remoteRecords,
             localRows,
@@ -2248,10 +2250,7 @@ function App() {
           });
           setSyncStatus('local-only');
         } else {
-          writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${userID}`, {
-            completed: true,
-            legacyFingerprint
-          });
+          writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${userID}`, completionMarker);
           hydrateSyncRecords(userID, remoteRecords);
         }
       } catch (error) {
@@ -2671,10 +2670,7 @@ function App() {
         (syncMigration.preview?.conflicts || []).map(conflict => `${conflict.local.type}:${conflict.local.recordID}`)
       );
       const remoteRecords = await repository.listAllRecords(syncMigration.userID);
-      if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, {
-        completed: true,
-        legacyFingerprint: syncMigration.legacyFingerprint
-      })) {
+      if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, syncMigration.completionMarker)) {
         throw new Error('이 기기에 이전 완료 상태를 저장하지 못했습니다. 저장 공간을 확인해주세요.');
       }
       hydrateSyncRecords(syncMigration.userID, remoteRecords);
@@ -2731,10 +2727,7 @@ function App() {
         return;
       }
       const remoteRecords = await repository.listAllRecords(syncMigration.userID);
-      if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, {
-        completed: true,
-        legacyFingerprint: syncMigration.legacyFingerprint
-      })) {
+      if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, syncMigration.completionMarker)) {
         throw new Error('이 기기에 이전 완료 상태를 저장하지 못했습니다. 저장 공간을 확인해주세요.');
       }
       hydrateSyncRecords(syncMigration.userID, remoteRecords);
@@ -2759,10 +2752,7 @@ function App() {
       const repository = getSyncV2Repository();
       await repository.discardPendingOperations(syncMigration.userID);
       const remoteRecords = await repository.listAllRecords(syncMigration.userID);
-      if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, {
-        completed: true,
-        legacyFingerprint: syncMigration.legacyFingerprint
-      })) {
+      if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, syncMigration.completionMarker)) {
         throw new Error('이 기기에 이전 완료 상태를 저장하지 못했습니다. 저장 공간을 확인해주세요.');
       }
       hydrateSyncRecords(syncMigration.userID, remoteRecords);

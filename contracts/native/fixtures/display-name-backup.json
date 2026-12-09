@@ -1,0 +1,6 @@
+{
+  "name": "여행",
+  "startDate": "2026-10-10",
+  "itinerary": [{ "items": [{ "displayName": "별칭", "googlePlaceId": "g", "extra": { "nested": true } }] }],
+  "reserveItems": [{ "name": "  ", "displayName": "별칭", "googlePlaceId": "g", "extra": { "nested": true } }]
+}

@@ -45,7 +45,7 @@ export async function readTripBackup(file) {
       const id = item.id ?? `import-${digest}-${prefix}${index}`;
       if (!validID(id) || keys.has(id)) throw new Error('일정에 중복되거나 잘못된 장소 ID가 있어요.');
       keys.add(id);
-      const name = item.name || item.displayName;
+      const name = typeof item.name === 'string' && !item.name.trim() ? item.displayName : item.name ?? item.displayName;
       if (typeof name !== 'string' || !name.trim()) throw new Error('장소 이름을 확인해주세요.');
       if (item.time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.time)) throw new Error('일정 시간을 확인해주세요.');
       return { ...item, id, name };

@@ -58,6 +58,10 @@ export default function SyncMigrationDialog({
           </div>
         </div>
 
+        {summary.recoveredCount > 0 && (
+          <p role="status">이전에 가져오지 못한 Google 저장 장소 {summary.recoveredCount}개를 찾았습니다.</p>
+        )}
+
         {(conflictCount > 0 || invalidCount > 0) && (
           <div role="status" style={{ display: 'flex', gap: 10, marginTop: 16, borderRadius: 14, background: '#fff7ed', color: '#9a3412', padding: 14, fontSize: 12, lineHeight: 1.55 }}>
             <AlertTriangle size={18} style={{ flex: '0 0 auto', marginTop: 1 }} aria-hidden="true" />
