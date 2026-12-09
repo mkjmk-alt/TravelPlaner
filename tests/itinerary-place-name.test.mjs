@@ -51,3 +51,11 @@ test('requests only the Google display name and coalesces concurrent requests fo
   ]), ['공원', '공원']);
   assert.deepEqual(requests, [{ id: 'park-id', fields: ['displayName'] }]);
 });
+
+test('name lookup uses the canonical ID for each source when a record carries conflicting aliases', () => {
+  const aliases = { placeId: ' native-id ', googlePlaceId: 'web-id', place_id: 'legacy-id' };
+  const native = { ...aliases, nativePlaceSource: 'google' };
+  assert.equal(getItineraryNameLookupID(native), 'native-id');
+  assert.equal(getItineraryNameLookupID(aliases), 'web-id');
+  assert.equal(getItineraryNameLookupID({ ...native, placeId: ' ' }), 'web-id');
+});

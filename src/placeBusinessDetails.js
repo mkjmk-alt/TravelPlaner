@@ -1,5 +1,10 @@
-export const getGooglePlaceID = (place) => [place?.googlePlaceId, place?.placeId, place?.place_id]
-  .find(value => typeof value === 'string' && value.trim() && value.trim().length <= 1024)?.trim();
+export function getGooglePlaceID(place) {
+  if (!place) return undefined;
+  const candidates = place.nativePlaceSource === 'google'
+    ? [place.placeId, place.googlePlaceId, place.place_id]
+    : [place.googlePlaceId, place.placeId, place.place_id];
+  return candidates.find(value => typeof value === 'string' && value.trim() && value.trim().length <= 1024)?.trim();
+}
 
 export function safePlaceLink(value) {
   if (typeof value !== 'string' || value.length > 2048) return '';
