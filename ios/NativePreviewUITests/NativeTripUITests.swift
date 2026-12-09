@@ -995,7 +995,6 @@ final class NativeTripUITests: XCTestCase {
 
     func testExpenseEditorPersistsAndSettlementOpens() {
         let app = XCUIApplication()
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         tapNewTrip(in: app)
         let tripNameField = app.textFields["tripNameField"]
@@ -1005,6 +1004,28 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tripManagementButton"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.tabBars.buttons["예산·지출"].waitForExistence(timeout: 8))
         app.tabBars.buttons["예산·지출"].tap()
+
+        func openShortcut(_ id: String, title: String) {
+            let shortcut = app.buttons[id]
+            let scroll = app.scrollViews.firstMatch
+            let tabBar = app.tabBars.firstMatch
+            // After popping settlement, the expense list can retain its previous scroll offset.
+            let add = app.buttons["addExpense"]
+            for _ in 0..<6 {
+                if add.exists, add.isHittable, add.frame.minY > scroll.frame.minY,
+                   shortcut.exists, shortcut.isHittable, shortcut.frame.maxY < tabBar.frame.minY { break }
+                if shortcut.exists, shortcut.frame.minY >= tabBar.frame.minY {
+                    scroll.swipeUp()
+                } else {
+                    scroll.swipeDown()
+                }
+            }
+            XCTAssertTrue(shortcut.isHittable)
+            XCTAssertGreaterThan(shortcut.frame.minY, scroll.frame.minY)
+            XCTAssertLessThan(shortcut.frame.maxY, tabBar.frame.minY)
+            shortcut.tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 8), app.debugDescription)
+        }
 
         let add = app.buttons["addExpense"]
         XCTAssertTrue(add.waitForExistence(timeout: 8))
@@ -1080,14 +1101,7 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(split.label.contains("지출자 Alex · 함께 사용 나"))
         split.tap()
 
-        let settlement = app.buttons["openSettlement"]
-        for _ in 0..<5 {
-            if settlement.isHittable { break }
-            app.swipeDown()
-        }
-        XCTAssertTrue(settlement.isHittable)
-        settlement.tap()
-        XCTAssertTrue(app.navigationBars["함께 정산"].waitForExistence(timeout: 8))
+        openShortcut("openSettlement", title: "함께 정산")
         XCTAssertTrue(app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@", "나님이 Alex님에게 ₩1,200 송금")
         ).firstMatch.exists)
@@ -1099,11 +1113,10 @@ final class NativeTripUITests: XCTestCase {
         revealExpenseControl(cashUsed, in: app, attempts: 5)
         XCTAssertEqual(cashUsed.value as? String, "1,200 KRW")
 
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        let budget = app.buttons["expenseBudgetSettings"]
-        XCTAssertTrue(budget.waitForExistence(timeout: 8))
-        budget.tap()
-        XCTAssertTrue(app.navigationBars["예산 설정"].waitForExistence(timeout: 8))
+        let settlementBar = app.navigationBars["함께 정산"]
+        settlementBar.buttons["BackButton"].tap()
+        XCTAssertTrue(settlementBar.waitForNonExistence(timeout: 8))
+        openShortcut("expenseBudgetSettings", title: "예산 설정")
         let budgetLimit = app.textFields["totalExpenseBudget"]
         XCTAssertTrue(budgetLimit.exists)
         let foodBudget = app.textFields["expenseBudget-food"]
@@ -1117,22 +1130,22 @@ final class NativeTripUITests: XCTestCase {
         let remaining = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "남은 예산 ₩800")).firstMatch
         XCTAssertTrue(remaining.waitForExistence(timeout: 8))
 
-        app.buttons["expenseCurrencySettings"].tap()
+        openShortcut("expenseCurrencySettings", title: "통화 설정")
         let usd = app.textFields["expenseManualRate-USD"]
         XCTAssertTrue(usd.waitForExistence(timeout: 8))
         usd.tap()
         usd.typeText("1350.25")
         XCTAssertEqual(usd.value as? String, "1,350.25")
         app.navigationBars["통화 설정"].buttons["저장"].firstMatch.tap()
-        app.buttons["expenseCurrencySettings"].tap()
+        openShortcut("expenseCurrencySettings", title: "통화 설정")
         XCTAssertTrue(usd.waitForExistence(timeout: 8))
         XCTAssertEqual(usd.value as? String, "1,350.25")
         app.buttons["취소"].tap()
 
-        app.buttons["expenseStatistics"].tap()
-        XCTAssertTrue(app.navigationBars["지출 통계"].waitForExistence(timeout: 8))
+        openShortcut("expenseStatistics", title: "지출 통계")
         app.buttons["exportExpensePNG"].tap()
-        let fileSave = app.buttons["Save"].firstMatch
+        let fileSave = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].buttons
+            .matching(NSPredicate(format: "label IN %@", ["저장", "Save"])).firstMatch
         XCTAssertTrue(fileSave.waitForExistence(timeout: 8))
         fileSave.tap()
         XCTAssertTrue(fileSave.waitForNonExistence(timeout: 8))
