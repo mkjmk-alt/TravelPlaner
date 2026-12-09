@@ -86,17 +86,26 @@ struct TripBackupView: View {
         TripPlotCard(accent: accent) {
             VStack(alignment: .leading, spacing: 12) {
                 TripPlotCardHeading(title: "내보내기", symbol: "square.and.arrow.up", accent: accent)
-                Picker("대상 여행", selection: $selectedTrip) {
-                    Text("여행 선택").tag("")
-                    ForEach(store.trips) { Text($0.name).tag($0.id) }
+                NavigationLink {
+                    BackupTripList(trips: store.trips, selectedTrip: $selectedTrip)
+                } label: {
+                    HStack {
+                        Text("대상 여행")
+                        Spacer()
+                        Text(exportTrip?.name ?? "여행 선택")
+                            .foregroundStyle(TripPlotTheme.secondaryText)
+                            .lineLimit(2)
+                        Image(systemName: "chevron.right").font(.caption)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .background(TripPlotTheme.softSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .contentShape(Rectangle())
                 }
-                .pickerStyle(.menu)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 48)
-                .background(TripPlotTheme.softSurface, in: RoundedRectangle(cornerRadius: 12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12).strokeBorder(TripPlotTheme.border).allowsHitTesting(false)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("대상 여행")
+                .accessibilityValue(exportTrip?.name ?? "여행 선택")
                 .accessibilityIdentifier("backupTripSelection")
                 .disabled(busy || store.trips.isEmpty)
                 Button("JSON 파일로 내보내기", systemImage: "doc.badge.arrow.up", action: exportSelectedTrip)
@@ -202,5 +211,52 @@ struct TripBackupView: View {
         case .identicalExisting: return "기존 여행과 같습니다. 중복 여행 없이 가져오기 이력만 저장합니다."
         case .newTrip: return "확인하면 새 여행을 저장합니다."
         }
+    }
+}
+
+private struct BackupTripList: View {
+    let trips: [TripDocument]
+    @Binding var selectedTrip: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        List {
+            if query.isEmpty {
+                option("선택 안 함", id: "")
+            }
+            ForEach(trips.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { trip in
+                option(trip.name, id: trip.id, dates: "\(trip.startDate) ~ \(trip.endDate)")
+            }
+        }
+        .navigationTitle("대상 여행")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "여행 이름 검색")
+    }
+
+    private func option(_ name: String, id: String, dates: String? = nil) -> some View {
+        Button {
+            selectedTrip = id
+            dismiss()
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(name)
+                    if let dates {
+                        Text(dates).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if selectedTrip == id {
+                    Image(systemName: "checkmark").foregroundStyle(TripPlotRootTab.trips.accent)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(dates ?? "")
+        .accessibilityAddTraits(selectedTrip == id ? .isSelected : [])
     }
 }

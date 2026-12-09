@@ -322,22 +322,41 @@ final class NativeTripUITests: XCTestCase {
             if picker.isHittable && picker.frame.maxY < app.tabBars.firstMatch.frame.minY { break }
             app.swipeUp()
         }
-        app.buttons["backupTripSelection"].tap()
-        for _ in 0..<20 { if app.buttons["구형 여행"].firstMatch.isHittable { break }; app.swipeUp() }
-        if !app.buttons["구형 여행"].firstMatch.exists { print("EXPORT_SELECTION_TREE", app.debugDescription) }
-        app.buttons["구형 여행"].firstMatch.tap()
-        app.buttons["backupExport"].tap()
-        let saveFile = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].buttons["저장"]
+        let tripSelection = app.buttons["backupTripSelection"]
+        tripSelection.tap()
+        XCTAssertTrue(app.navigationBars["대상 여행"].waitForExistence(timeout: 5))
+        let tripSearch = app.searchFields.firstMatch
+        XCTAssertTrue(tripSearch.waitForExistence(timeout: 5))
+        tripSearch.tap()
+        tripSearch.typeText("구형")
+        let option = app.buttons["구형 여행"].firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        option.tap()
+        XCTAssertTrue(app.navigationBars["여행 백업"].waitForExistence(timeout: 5))
+        XCTAssertEqual(tripSelection.value as? String, "구형 여행")
+        let export = app.buttons["backupExport"]
+        for _ in 0..<6 {
+            if export.isHittable && export.frame.maxY < app.tabBars.firstMatch.frame.minY { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(export.isEnabled)
+        export.tap()
+        let exporter = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        let saveFile = exporter.buttons["저장"]
         XCTAssertTrue(saveFile.waitForExistence(timeout: 8))
+        let outputName = "stage2-export-" + UUID().uuidString.prefix(8)
+        let filename = app.textFields.matching(NSPredicate(format: "value BEGINSWITH %@", "구형 여행-backup")).firstMatch
+        XCTAssertTrue(filename.waitForExistence(timeout: 5), app.debugDescription)
+        filename.tap()
+        filename.typeKey("a", modifierFlags: .command)
+        filename.typeText(String(outputName))
         saveFile.tap()
-        // Only this synthetic fixture output may already exist from a prior test run.
-        // The system asks before replacing it; completion must wait for that decision.
-        if app.alerts.buttons["대치"].waitForExistence(timeout: 2) { app.alerts.buttons["대치"].tap() }
-        // Export controls are below the result section. Form virtualizes that
-        // section while scrolled down, so bring it back before checking success.
-        for _ in 0..<12 { if app.staticTexts["backup-result"].exists { break }; app.swipeDown() }
-        XCTAssertTrue(app.staticTexts["backup-result"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["backup-result"].label.contains("백업을 저장"))
+        XCTAssertTrue(exporter.waitForNonExistence(timeout: 15), app.debugDescription)
+        // Reopen this run's saved document and verify the exported trip through the actual importer.
+        select(String(outputName))
+        let exportedTrip = app.staticTexts["import-preview"]
+        XCTAssertTrue(exportedTrip.waitForExistence(timeout: 8))
+        XCTAssertEqual(exportedTrip.label, "구형 여행")
         select("stage2-android")
         XCTAssertTrue(app.staticTexts["import-preview"].waitForExistence(timeout: 5))
         for _ in 0..<12 {
@@ -951,7 +970,8 @@ final class NativeTripUITests: XCTestCase {
 
         let name = app.textFields["tripNameField"]
         name.tap()
-        name.typeText("Sheet Gesture QA \(Int(Date().timeIntervalSince1970))")
+        let tripName = "Sheet Gesture QA \(Int(Date().timeIntervalSince1970))"
+        name.typeText(tripName)
         app.buttons["saveTripButton"].tap()
         app.tabBars.buttons["예산·지출"].tap()
         app.buttons["addExpense"].tap()
@@ -982,8 +1002,19 @@ final class NativeTripUITests: XCTestCase {
         closeMap.tap()
         XCTAssertTrue(app.buttons["savedPlaceSearchMap"].waitForExistence(timeout: 5))
 
-        app.tabBars.buttons["추억"].tap()
-        app.buttons["memory-open-composer"].tap()
+        XCTAssertTrue(closeMap.waitForNonExistence(timeout: 8))
+        let memories = app.tabBars.buttons["추억"]
+        memories.tap()
+        let tripTitle = app.staticTexts[tripName]
+        let firstMemory = app.buttons["첫 추억 남기기"]
+        let albumReady = NSPredicate { _, _ in
+            memories.isSelected && tripTitle.exists && firstMemory.exists && firstMemory.isHittable &&
+                firstMemory.frame.maxY < app.tabBars.firstMatch.frame.minY
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: albumReady, object: nil)], timeout: 10), .completed)
+        firstMemory.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let cancel = app.buttons["memory-edit-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
         assertSheetStaysOpen("추억 남기기", in: app)
         app.buttons["memory-edit-cancel"].tap()
         XCTAssertTrue(app.buttons["memory-open-composer"].waitForExistence(timeout: 5))
@@ -1150,19 +1181,46 @@ final class NativeTripUITests: XCTestCase {
         app.buttons["취소"].tap()
 
         openShortcut("expenseStatistics", title: "지출 통계")
-        app.buttons["exportExpensePNG"].tap()
-        let fileSave = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].buttons
-            .matching(NSPredicate(format: "label IN %@", ["저장", "Save"])).firstMatch
-        XCTAssertTrue(fileSave.waitForExistence(timeout: 8))
-        fileSave.tap()
-        XCTAssertTrue(fileSave.waitForNonExistence(timeout: 8))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        func exportFile(using source: XCUIElement) {
+            let picker = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+            let label = NSPredicate(format: "label IN %@", ["저장", "Save"])
+            let controls = [picker.buttons.matching(label).firstMatch,
+                            app.navigationBars.buttons.matching(label).firstMatch,
+                            app.toolbars.buttons.matching(label).firstMatch,
+                            picker.descendants(matching: .other).matching(label).firstMatch]
+            func saveControl() -> XCUIElement? {
+                controls.first { element in
+                    guard element.exists, element.isEnabled else { return false }
+                    let frame = element.frame
+                    return !frame.isEmpty && app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+                }
+            }
+            let ready = NSPredicate { _, _ in saveControl() != nil }
+            for _ in 0..<2 {
+                XCTAssertTrue(source.isHittable && source.isEnabled, app.debugDescription)
+                source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                let wait = XCTNSPredicateExpectation(predicate: ready, object: nil)
+                if XCTWaiter.wait(for: [wait], timeout: 20) == .completed { break }
+                // Retry only if the first tap left the source screen in front.
+                if picker.exists || app.alerts.firstMatch.exists || !source.isHittable { break }
+            }
+            guard let save = saveControl() else {
+                XCTFail("Files did not present an enabled Save control. " + app.debugDescription)
+                return
+            }
+            // Files is hosted by a system process. Use the visible control's frame once it is laid out.
+            let frame = save.frame
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+            XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(source.waitForExistence(timeout: 8))
+            XCTAssertTrue(source.isHittable)
+        }
+
+        exportFile(using: app.navigationBars["지출 통계"].buttons["exportExpensePNG"])
+        app.navigationBars["지출 통계"].buttons["BackButton"].tap()
         let csv = app.buttons["exportExpenseCSV"]
         revealExpenseControl(csv, in: app)
-        csv.tap()
-        XCTAssertTrue(fileSave.waitForExistence(timeout: 8))
-        fileSave.tap()
-        XCTAssertTrue(fileSave.waitForNonExistence(timeout: 8))
+        exportFile(using: csv)
         let undo = app.buttons["undoExpense"]
         revealExpenseControl(undo, in: app)
         undo.tap()

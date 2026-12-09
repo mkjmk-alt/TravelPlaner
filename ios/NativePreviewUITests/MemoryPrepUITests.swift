@@ -199,9 +199,21 @@ final class MemoryPrepUITests: XCTestCase {
         arrivalCalendar.buttons["완료"].tap()
         let arrivalDate = selectedDateLabel(arrivalDay)
         let arrival = app.buttons["flightArrivalTime"]
-        tapWhenVisible(arrival, in: app)
         let arrivalPicker = app.navigationBars["도착 시각 선택"]
-        XCTAssertTrue(arrivalPicker.waitForExistence(timeout: 5))
+        func openArrivalPicker() {
+            let tabBar = app.tabBars.firstMatch
+            for _ in 0..<6 {
+                if arrival.isHittable && arrival.frame.maxY < tabBar.frame.minY { break }
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
+            }
+            XCTAssertTrue(arrival.isHittable)
+            XCTAssertLessThan(arrival.frame.maxY, tabBar.frame.minY)
+            arrival.tap()
+            XCTAssertTrue(arrivalPicker.waitForExistence(timeout: 5), app.debugDescription)
+        }
+        openArrivalPicker()
         arrivalPicker.buttons["완료"].tap()
         let save = app.buttons["saveTravelDetails"]
         XCTAssertTrue(save.isEnabled)
@@ -217,8 +229,9 @@ final class MemoryPrepUITests: XCTestCase {
         XCTAssertEqual(departure.value as? String, "09:00")
         XCTAssertEqual(arrival.value as? String, "09:00")
 
-        tapWhenVisible(arrival, in: app)
+        openArrivalPicker()
         app.buttons["시간 미정"].tap()
+        XCTAssertTrue(arrivalPicker.waitForNonExistence(timeout: 5))
         save.tap()
         XCTAssertEqual(arrival.value as? String, "시간 미정")
         XCTAssertEqual(departure.value as? String, "09:00")
@@ -233,10 +246,16 @@ final class MemoryPrepUITests: XCTestCase {
         XCTAssertTrue(app.buttons["backupExport"].isEnabled)
         attachScreen("trip-backup", app: app)
         tapWhenVisible(app.buttons["backupImport"], in: app)
-        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "취소"])).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5), app.debugDescription)
+        let browser = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        XCTAssertTrue(browser.waitForExistence(timeout: 15))
+        let cancel = browser.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "취소", "Close", "닫기"])).firstMatch
+        if !cancel.waitForExistence(timeout: 3), browser.buttons["BackButton"].exists {
+            browser.buttons["BackButton"].tap()
+        }
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8), app.debugDescription)
         cancel.tap()
-        XCTAssertTrue(app.buttons["backupImport"].waitForExistence(timeout: 5))
+        XCTAssertTrue(browser.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["backupImport"].isHittable)
     }
 
     private func selectedDateLabel(_ date: XCUIElement) -> String {
