@@ -285,23 +285,28 @@ final class NativeTripUITests: XCTestCase {
             }
             let fixtureName = "00-TripPlot-Backup-Fixtures"
             let fixtures = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", fixtureName)).firstMatch
-            if folderTitle(fixtureName).exists {
-                browser.buttons["BackButton"].tap()
-                XCTAssertTrue(folderTitle("TripPlot Native").waitForExistence(timeout: 5))
+            let appFolder = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "TripPlot Native")).firstMatch
+            let location = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["나의 iPhone", "On My iPhone"])).firstMatch
+            let fixtureFolder = folderTitle(fixtureName)
+            // On first launch Files may restore directly into the app folder while indexing its contents.
+            for _ in 0..<3 {
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    fixtureFolder.exists || fixtures.isHittable || appFolder.isHittable || location.isHittable
+                }, object: nil)
+                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed, app.debugDescription)
+                if fixtureFolder.exists { break }
+                if fixtures.isHittable { fixtures.tap(); break }
+                if appFolder.isHittable { appFolder.tap() }
+                else if location.isHittable { location.tap() }
             }
-            if !folderTitle("TripPlot Native").exists && !fixtures.exists {
-                let location = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["나의 iPhone", "On My iPhone"])).firstMatch
-                if location.exists { location.tap() }
-                let appFolder = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "TripPlot Native")).firstMatch
-                XCTAssertTrue(appFolder.waitForExistence(timeout: 5), app.debugDescription)
-                appFolder.tap()
-            }
-            XCTAssertTrue(fixtures.waitForExistence(timeout: 5), app.debugDescription)
-            fixtures.tap()
-            XCTAssertTrue(folderTitle(fixtureName).waitForExistence(timeout: 5))
+            XCTAssertTrue(fixtureFolder.waitForExistence(timeout: 8), app.debugDescription)
             let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
-            XCTAssertTrue(file.waitForExistence(timeout: 5))
-            file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            XCTAssertTrue(file.waitForExistence(timeout: 8))
+            let icon = file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+            icon.tap()
+            if !browser.waitForNonExistence(timeout: 5), fixtureFolder.exists, file.isHittable {
+                icon.tap()
+            }
             XCTAssertTrue(browser.waitForNonExistence(timeout: 5), app.debugDescription)
         }
         select("stage2-invalid")

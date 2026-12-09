@@ -10,6 +10,7 @@ struct TripBackupView: View {
     @State private var error: String?
     @State private var message: String?
     @State private var preview: ImportPreview?
+    @State private var selectingTrip = false
     @State private var selectedTrip: String
     @State private var file = TripBackupFile(data: Data())
     @State private var filename = "trip-backup.json"
@@ -43,6 +44,20 @@ struct TripBackupView: View {
         .tint(accent)
         .navigationTitle("여행 백업")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(isPresented: $selectingTrip) {
+            NavigationStack {
+                BackupTripList(trips: store.trips, selectedTrip: selectedTrip) { id in
+                    selectedTrip = id
+                    selectingTrip = false
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("취소") { selectingTrip = false }
+                    }
+                }
+            }
+            .tint(accent)
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .data]) { result in
             switch result {
             case .success(let url):
@@ -86,8 +101,8 @@ struct TripBackupView: View {
         TripPlotCard(accent: accent) {
             VStack(alignment: .leading, spacing: 12) {
                 TripPlotCardHeading(title: "내보내기", symbol: "square.and.arrow.up", accent: accent)
-                NavigationLink {
-                    BackupTripList(trips: store.trips, selectedTrip: $selectedTrip)
+                Button {
+                    selectingTrip = true
                 } label: {
                     HStack {
                         Text("대상 여행")
@@ -216,8 +231,8 @@ struct TripBackupView: View {
 
 private struct BackupTripList: View {
     let trips: [TripDocument]
-    @Binding var selectedTrip: String
-    @Environment(\.dismiss) private var dismiss
+    let selectedTrip: String
+    let onSelect: (String) -> Void
     @State private var search = ""
 
     var body: some View {
@@ -237,8 +252,7 @@ private struct BackupTripList: View {
 
     private func option(_ name: String, id: String, dates: String? = nil) -> some View {
         Button {
-            selectedTrip = id
-            dismiss()
+            onSelect(id)
         } label: {
             HStack {
                 VStack(alignment: .leading) {
