@@ -17,8 +17,23 @@ public struct SharedItinerary {
     fileprivate let document: TripDocument
     public var canEdit: Bool { document.raw["shareMode"] as? String != "readOnly" && updatedAt != nil && !days.isEmpty }
 
+    public var placeReferenceIDs: [String] {
+        let sections = days.indices.map { ScheduleSection.day($0 + 1) } + [.reserve]
+        let ids = sections.flatMap { items(in: $0).compactMap(PlacePresentation.lookupID(in:)) }
+        return Set(ids).sorted()
+    }
+
+    public func placePresentations(in section: ScheduleSection, resolved: [String: ResolvedPlace],
+                                   now: Date = Date()) -> [PlacePresentation] {
+        items(in: section).map { PlacePresentation(item: $0, resolved: resolved, now: now) }
+    }
+
+    private func items(in section: ScheduleSection) -> [[String: Any]] {
+        (try? TripSchedule.items(in: section, trip: document)) ?? []
+    }
+
     public func itemKeys(in section: ScheduleSection) -> [ItemKey?] {
-        ((try? TripSchedule.items(in: section, trip: document)) ?? []).map {
+        items(in: section).map {
             $0["id"].flatMap { try? ItemKey(json: $0) }
         }
     }
@@ -95,7 +110,7 @@ public struct SharedTripAPI {
 
     public func create(_ trip: TripDocument, accessToken: String?, collaborative: Bool = false) async throws -> ShareReceipt {
         guard trip.raw["localOnly"] as? Bool != true else { throw ShareAPIError.localOnly }
-        let itemFields = Set(["id", "name", "displayName", "time", "loc", "lat", "lng", "placeId", "emoji", "category"])
+        let itemFields = Set(["id", "name", "displayName", "time", "loc", "lat", "lng", "placeId", "googlePlaceId", "place_id", "emoji", "category"])
         func places(_ value: Any?) -> [[String: Any]] {
             (value as? [[String: Any]] ?? []).map { item in
                 item.filter { itemFields.contains($0.key) && ($0.value is String || $0.value is NSNumber) }

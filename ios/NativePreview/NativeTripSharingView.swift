@@ -170,6 +170,7 @@ private struct SharedScheduleView: View {
     @Environment(\.dismiss) private var dismiss
     let scope: String
     @State private var trip: SharedItinerary
+    @StateObject private var map = MapConfiguration.makeState()
     @State private var editor: SharedPlaceEditing?
     @State private var pendingDelete: SharedPlaceEditing?
     @State private var busy = false
@@ -210,6 +211,11 @@ private struct SharedScheduleView: View {
                 }
             }
             .refreshable { await reload() }
+            .task(id: validScope ? trip.placeReferenceIDs : []) {
+                guard validScope else { map.deactivate(); return }
+                await map.resolveReferences(trip.placeReferenceIDs, prioritizeItinerary: true)
+            }
+            .onDisappear { map.deactivate() }
             .sheet(item: $editor) { selection in
                 SharedPlaceEditor(selection: selection, sections: sections) { change in
                     try await save(change)
@@ -229,13 +235,15 @@ private struct SharedScheduleView: View {
     private func places(in section: ScheduleSection) -> some View {
         let items = section == .reserve ? trip.reserve : trip.days[section.token - 1]
         let keys = trip.itemKeys(in: section)
+        let presentations = trip.placePresentations(in: section, resolved: map.resolved)
         return Section(section.title) {
             if items.isEmpty { Text("등록된 장소가 없어요.").foregroundStyle(.secondary) }
             ForEach(items.indices, id: \.self) { index in
                 let draft = items[index]
+                let presentation = presentations[index]
                 if trip.canEdit, let key = keys[index] {
                     let selection = SharedPlaceEditing(section: section, key: key, draft: draft)
-                    Button { editor = selection } label: { placeLabel(draft) }
+                    Button { editor = selection } label: { placeLabel(presentation, time: draft.time) }
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button("장소 편집", systemImage: "pencil") { editor = selection }
@@ -244,7 +252,7 @@ private struct SharedScheduleView: View {
                             Button("장소 삭제", systemImage: "trash", role: .destructive) { pendingDelete = selection }
                         }
                 } else {
-                    placeLabel(draft)
+                    placeLabel(presentation, time: draft.time)
                 }
             }
             if trip.canEdit {
@@ -255,11 +263,16 @@ private struct SharedScheduleView: View {
         }
     }
 
-    private func placeLabel(_ draft: PlaceDraft) -> some View {
+    private func placeLabel(_ presentation: PlacePresentation, time: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text([draft.time, draft.displayName.isEmpty ? draft.name : draft.displayName]
-                .filter { !$0.isEmpty }.joined(separator: " · "))
-            if !draft.loc.isEmpty { Text(draft.loc).font(.footnote).foregroundStyle(.secondary) }
+            Text([time, presentation.name].filter { !$0.isEmpty }.joined(separator: " · "))
+            if !presentation.address.isEmpty {
+                Text(presentation.address).font(.footnote).foregroundStyle(.secondary)
+            }
+            if let reference = presentation.reference {
+                GooglePlacesAttribution()
+                ForEach(reference.attribution, id: \.self) { Text($0).font(.caption) }
+            }
         }
     }
 
@@ -287,7 +300,13 @@ private struct SharedScheduleView: View {
         defer { busy = false }
         do {
             let latest = try await account.sharingAPI().open(trip.id)
-            if validScope { trip = latest }
+            if validScope {
+                let previousIDs = trip.placeReferenceIDs
+                trip = latest
+                if latest.placeReferenceIDs == previousIDs {
+                    await map.resolveReferences(previousIDs, prioritizeItinerary: true)
+                }
+            }
         } catch { self.error = error.localizedDescription }
     }
 }

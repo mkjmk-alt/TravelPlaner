@@ -1,10 +1,12 @@
 import Foundation
 
-public struct SavedPlacePresentation {
+public struct PlacePresentation {
     public let name: String
     public let address: String
     public let reference: ResolvedPlace?
 }
+
+public typealias SavedPlacePresentation = PlacePresentation
 
 public struct SavedPlaceDocument: Identifiable {
     public let id, sourceKey: String
@@ -15,34 +17,10 @@ public struct SavedPlaceDocument: Identifiable {
     }
     public var draft: PlaceDraft { PlaceDraft(item: payload) }
 
-    public var googlePlaceID: String? {
-        guard let id = (payload["placeId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              (1...1024).contains(id.unicodeScalars.count) else { return nil }
-        return id
-    }
+    public var googlePlaceID: String? { PlacePresentation.googlePlaceID(in: payload) }
 
     public func presentation(resolved: [String: ResolvedPlace], now: Date = Date()) -> SavedPlacePresentation {
-        let reference = googlePlaceID.flatMap { id -> ResolvedPlace? in
-            guard let place = resolved[id], place.placeID == id,
-                  (0..<300).contains(now.timeIntervalSince(place.fetchedAt)) else { return nil }
-            return place
-        }
-        let draft = self.draft
-        let customName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let storedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mapName = reference?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let savedAddress = draft.loc.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name: String
-        if !customName.isEmpty {
-            name = customName
-        } else if !storedName.isEmpty && storedName != PlaceDraft.mapSelectionName {
-            name = storedName
-        } else if !mapName.isEmpty {
-            name = mapName
-        } else {
-            name = googlePlaceID == nil && storedName.isEmpty ? "이름 없는 장소" : PlaceDraft.mapSelectionName
-        }
-        return .init(name: name, address: savedAddress.isEmpty ? reference?.address ?? "" : savedAddress, reference: reference)
+        PlacePresentation(item: payload, resolved: resolved, now: now)
     }
 
     public var selection: PlaceSelection {
@@ -50,5 +28,57 @@ public struct SavedPlaceDocument: Identifiable {
         // existing payload so extension fields survive a second itinerary copy;
         // accepting a fresh SDK result remains the Google selection path.
         return .init(reference: .existing, originalItem: payload, sourceSavedID: id)
+    }
+}
+
+extension PlacePresentation {
+    static func googlePlaceID(in item: [String: Any]) -> String? {
+        for key in ["googlePlaceId", "placeId", "place_id"] {
+            let id = text(item[key] as? String ?? "")
+            if (1...1024).contains(id.unicodeScalars.count) { return id }
+        }
+        return nil
+    }
+
+    static func lookupID(in item: [String: Any]) -> String? {
+        let draft = PlaceDraft(item: item)
+        guard storedName(for: draft).isEmpty || text(draft.loc).isEmpty else { return nil }
+        return googlePlaceID(in: item)
+    }
+
+    init(item: [String: Any], resolved: [String: ResolvedPlace], now: Date) {
+        let draft = PlaceDraft(item: item)
+        let storedName = Self.storedName(for: draft)
+        let storedAddress = Self.text(draft.loc)
+        let googleID = Self.googlePlaceID(in: item)
+        let place = googleID.flatMap { id -> ResolvedPlace? in
+            guard let detail = resolved[id], detail.placeID == id,
+                  (0..<300).contains(now.timeIntervalSince(detail.fetchedAt)) else { return nil }
+            return detail
+        }
+        let mapName = storedName.isEmpty ? Self.text(place?.displayName ?? "") : ""
+        let mapAddress = storedAddress.isEmpty ? Self.text(place?.address ?? "") : ""
+        if !storedName.isEmpty {
+            name = storedName
+        } else if !mapName.isEmpty {
+            name = mapName
+        } else {
+            name = googleID == nil && Self.text(draft.name).isEmpty && Self.text(draft.displayName).isEmpty
+                ? "이름 없는 장소" : PlaceDraft.mapSelectionName
+        }
+        address = storedAddress.isEmpty ? mapAddress : storedAddress
+        reference = place
+    }
+
+    private static func storedName(for draft: PlaceDraft) -> String {
+        for field in [draft.displayName, draft.name] {
+            let value = text(field)
+            if !value.isEmpty && value != PlaceDraft.mapSelectionName { return value }
+        }
+        return ""
+    }
+
+    private static func text(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -96,6 +96,33 @@ final class SharedTripAPITests: XCTestCase {
         XCTAssertEqual(opened.dates, "")
     }
 
+    func testSharedPlacesResolveMissingLabelsWithoutReplacingStoredFields() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let id = self.id.uuidString
+        let placeholder = PlaceDraft.mapSelectionName
+        ShareFixtureProtocol.response = { _ in
+            (200, ["trip": ["id": id, "trip_data": ["name": "Shared", "itinerary": [["day": 1, "items": [
+                ["id": 1, "name": placeholder, "placeId": "hall", "time": "09:00"],
+                ["id": 2, "name": placeholder, "googlePlaceId": "hall", "displayName": "우리 모임", "loc": "직접 입력한 주소"],
+                ["id": 3, "name": "직접 등록한 장소"]
+            ]]], "reserveItems": [["id": 4, "name": placeholder, "placeId": "museum"]]]]])
+        }
+        let shared = try await api().open(self.id)
+        let coordinate = try Coordinate(latitude: 37.57, longitude: 126.98)
+        let detail = ResolvedPlace(placeID: "hall", coordinate: coordinate, displayName: "세종문화회관",
+                                   address: "서울 종로구 세종대로 175", attribution: [], fetchedAt: now)
+        XCTAssertEqual(shared.placeReferenceIDs, ["hall", "museum"])
+        let places = shared.placePresentations(in: .day(1), resolved: ["hall": detail], now: now)
+        XCTAssertEqual(places.map(\.name), ["세종문화회관", "우리 모임", "직접 등록한 장소"])
+        XCTAssertEqual(places.map(\.address), ["서울 종로구 세종대로 175", "직접 입력한 주소", ""])
+        XCTAssertEqual(shared.days[0][0].name, placeholder)
+        XCTAssertEqual(shared.days[0][0].loc, "")
+        XCTAssertEqual(shared.days[0][0].time, "09:00")
+        XCTAssertEqual(shared.placePresentations(in: .day(1), resolved: ["hall": detail],
+                                                 now: now.addingTimeInterval(300)).first?.name, placeholder)
+        XCTAssertEqual(shared.placePresentations(in: .reserve, resolved: [:], now: now).first?.name, placeholder)
+    }
+
     func testCollaborativeEditUsesLoadedVersionAndPreservesUnknownFields() async throws {
         let id = self.id.uuidString
         let service = try api()
