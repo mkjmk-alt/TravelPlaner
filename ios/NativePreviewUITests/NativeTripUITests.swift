@@ -249,20 +249,27 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["여행 백업"].waitForExistence(timeout: 5))
     }
 
-    private func pickerCancel(in app: XCUIApplication) -> XCUIElement {
-        app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].buttons
-            .matching(NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])).firstMatch
-    }
-
     func testSystemFilePickerOpensAndCancels() {
-        let app = XCUIApplication(); app.launch()
+        let app = XCUIApplication()
+        app.launch()
         openBackup(in: app)
         app.buttons["backupImport"].tap()
-        let cancel = pickerCancel(in: app)
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+
+        let browser = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+        XCTAssertTrue(browser.waitForExistence(timeout: 8))
+        let cancel = browser.buttons.matching(NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])).firstMatch
+        // Files can hide Cancel when the restored folder title fills the bar.
+        // Its parent folder has room for the actual cancel button.
+        if !cancel.waitForExistence(timeout: 2), browser.buttons["BackButton"].exists {
+            browser.buttons["BackButton"].tap()
+        }
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), app.debugDescription)
         cancel.tap()
-        XCTAssertTrue(app.buttons["backupImport"].waitForExistence(timeout: 5))
+        XCTAssertTrue(browser.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["여행 백업"].isHittable)
+        XCTAssertTrue(app.buttons["backupImport"].isHittable)
     }
+
     func testSystemFileImportPreviewAndRepeat() {
         let app = XCUIApplication(); app.launch()
         openBackup(in: app)
@@ -1014,7 +1021,7 @@ final class NativeTripUITests: XCTestCase {
             for _ in 0..<6 {
                 if add.exists, add.isHittable, add.frame.minY > scroll.frame.minY,
                    shortcut.exists, shortcut.isHittable, shortcut.frame.maxY < tabBar.frame.minY { break }
-                if shortcut.exists, shortcut.frame.minY >= tabBar.frame.minY {
+                if shortcut.exists, shortcut.frame.maxY >= tabBar.frame.minY {
                     scroll.swipeUp()
                 } else {
                     scroll.swipeDown()
