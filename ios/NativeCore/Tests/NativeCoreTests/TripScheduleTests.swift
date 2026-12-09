@@ -11,6 +11,30 @@ func jsonValue(_ value: Any) throws -> Data {
 }
 
 final class TripScheduleTests: XCTestCase {
+    func testEditingTimePreservesPlaceWithOnlyDisplayName() throws {
+        let alias = "역 앞에서 만나기"
+        for name in [nil, "", "  "] as [String?] {
+            var item: [String: Any] = ["id": "station", "displayName": alias]
+            item["name"] = name
+            let trip = try nearbyTrip([item])
+            var draft = PlaceDraft(item: item)
+            draft.time = "16:10"
+            let updated = try TripSchedule.apply(.edit(section: .day(1), key: .string("station"), draft: draft), to: trip)
+            let row = try XCTUnwrap(TripSchedule.items(in: .day(1), trip: updated).first)
+            XCTAssertEqual(row["time"] as? String, "16:10")
+            XCTAssertEqual(row["displayName"] as? String, alias)
+            XCTAssertEqual(row["name"] as? String, name)
+        }
+    }
+
+    func testDisplayNameDoesNotReplaceRequiredNameForNewOrPreviouslyNamedPlaces() {
+        let draft = PlaceDraft(displayName: "별칭")
+        XCTAssertThrowsError(try draft.validate())
+        XCTAssertThrowsError(try draft.validate(original: ["name": "역", "displayName": "별칭"]))
+        XCTAssertThrowsError(try PlaceDraft(displayName: "  ").validate(original: ["displayName": "별칭"]))
+        XCTAssertThrowsError(try PlaceDraft(displayName: "별칭", time: "24:01").validate(original: ["displayName": "별칭"]))
+    }
+
     func testTimeRejectsTrailingNewline() {
         XCTAssertFalse(TripSchedule.validTime("09:30\n"))
         XCTAssertFalse(TripSchedule.validTime("09:30\r\n"))

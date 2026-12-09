@@ -71,8 +71,15 @@ public struct PlaceDraft: Equatable {
         values["menuURL"] = menuURL?.trimmingCharacters(in: .whitespacesAndNewlines)
         return values
     }
+    public func hasValidName(whenEditing original: PlaceDraft? = nil) -> Bool {
+        if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        guard let original, original.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !original.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public func validate(original: [String: Any] = [:]) throws {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ScheduleError.emptyName }
+        guard hasValidName(whenEditing: PlaceDraft(item: original)) else { throw ScheduleError.emptyName }
         guard TripSchedule.validTime(time) else { throw ScheduleError.invalidTime }
         for (key, limit) in [("name", 200), ("displayName", 200), ("loc", 2000), ("memo", 10000)] {
             let value = fields[key]!
@@ -215,7 +222,10 @@ public enum TripSchedule {
             let i = try index(key); try draft.validate(original: list[i])
             let timeChanged = (list[i]["time"] as? String ?? "") != draft.time
             let iconChanged = (list[i]["emoji"] as? String ?? "📍") != draft.emoji
-            for (field, value) in draft.fields { list[i][field] = value }
+            let originalName = list[i]["name"] as? String ?? ""
+            for (field, value) in draft.fields where field != "name" || value != originalName {
+                list[i][field] = value
+            }
             if iconChanged { list[i]["category"] = ItineraryIcon.matching(draft.emoji).category }
             if let destination, change.section != destination {
                 var target = try items(in: destination, trip: trip)

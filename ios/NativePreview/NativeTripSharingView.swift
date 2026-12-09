@@ -348,7 +348,7 @@ private struct SharedPlaceEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("저장") { Task { await commit() } }
-                        .disabled(saving || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(saving || !draft.hasValidName(whenEditing: selection.draft))
                 }
             }
         }
