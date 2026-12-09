@@ -58,3 +58,9 @@ test('a legacy Google reference can resolve without masking an existing name', (
   assert.equal(display.name, '내가 저장한 이름');
   assert.equal(display.address, 'Google 주소');
 });
+
+test('a Google ID alone keeps the saved row visible before Google details arrive', () => {
+  const place = { googlePlaceId: 'only-id' };
+  assert.equal(getSavedPlaceEntries([place])[0]?.place, place);
+  assert.equal(getSavedPlacePresentation(place).lookupID, 'only-id');
+});

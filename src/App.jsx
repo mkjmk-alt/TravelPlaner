@@ -24,7 +24,7 @@ import { getJournalEntries, getTravelDetails } from './travelMemory';
 import { calculateSettlement, createExpensePayerSelection, getNextExpensePayerIndex, normalizeExpenseParticipants, normalizeSettlementParticipants } from './expenseSettlement';
 import { createCashWallet, getCashWalletCreationCurrency, removeCashWalletState } from './cashWallets';
 import { buildItineraryRouteGroups, getRoutePoint, normalizeRouteSettings, ROUTE_SETTINGS_STORAGE_KEY } from './itineraryRoutes';
-import { getSavedPlaceEntries, getSavedPlacePresentation } from './savedPlacePresentation.js';
+import { findSavedPlace, getSavedPlaceEntries, getSavedPlacePresentation, toggleSavedPlace } from './savedPlacePresentation.js';
 import SavedPlaceRow from './SavedPlaceRow.jsx';
 import ItineraryEditDialog from './ItineraryEditDialog.jsx';
 import ItineraryPlaceName from './ItineraryPlaceName.jsx';
@@ -4066,31 +4066,18 @@ function App() {
     if (editingExpenseId === id) cancelEditingExpense();
   };
 
-  const findFavorite = (place) => {
-    const saved = favorites || [];
-    const byID = place?.id == null ? undefined : saved.find(item => item && String(item.id) === String(place.id));
-    return byID ?? (place?.name ? saved.find(item => item?.name === place.name) : undefined);
-  };
+  const selectedFavorite = findSavedPlace(favorites, selectedPlace, activeTripId);
 
   const toggleFavorite = (place) => {
     if (!place) return;
-    const safeFavs = favorites || [];
-    const existing = findFavorite(place);
     const addressGrouping = getPlaceAddressGrouping(place.addressComponents || place.address_components);
     const favoritePlace = {
       ...place,
       country: place.country || addressGrouping.country || getCountryFromAddress(place.loc),
       region: normalizeRegionLabel(place.region) || addressGrouping.region || getRegionFromAddress(place.loc, place.country || addressGrouping.country)
     };
-    delete favoritePlace.routeOrderFixed;
-    const nextFavs = existing
-      ? safeFavs.filter(f => f !== existing)
-      : [...safeFavs, { ...favoritePlace, id: makeEntityId() }];
-    
-    saveFavorites(nextFavs);
+    saveFavorites(toggleSavedPlace(favorites, favoritePlace, makeEntityId, activeTripId));
   };
-
-  const isFavorite = (place) => Boolean(findFavorite(place));
 
   const itineraryPlaceLabel = item => getItineraryPlaceLabel(item, resolvedItineraryNames?.get(getItineraryNameLookupID(item)));
   const renderItineraryPlaceName = item => {
@@ -4460,6 +4447,7 @@ function App() {
         country: addressGrouping.country,
         region: addressGrouping.region,
         emoji: '📍',
+        googlePlaceId: getGooglePlaceID(result),
         type: 'geocoded-search'
       };
       setSearchResult(newPlace);
@@ -5955,10 +5943,10 @@ function App() {
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px 0 0 8px' }}>
                                       {places.map((entry, index) => (
                                         <SavedPlaceRow
-                                          key={`fav-list-${entry.place.id ?? entry.place.placeId ?? index}`}
+                                          key={`fav-list-${entry.place.id ?? getGooglePlaceID(entry.place) ?? index}`}
                                           entry={entry}
                                           maps={savedPlacesMaps || window.google?.maps}
-                                          selected={selectedPlace?.name === entry.name}
+                                          selected={selectedFavorite === entry.place}
                                           onOpen={() => openMemoryPlace({ ...entry.place, name: entry.name, address: entry.address })}
                                           onSchedule={trips.length > 0 && !isReadOnlyTrip ? startSchedulingSavedPlace : undefined}
                                           onRemove={() => saveFavorites(favorites.filter(favorite => favorite !== entry.place))}
@@ -7420,7 +7408,7 @@ function App() {
                   onMyLocation: handleMyLocation,
                   onOpenSidebar: () => setSidebarOpen(true),
                   onToggleFavorite: toggleFavorite,
-                  isFavorite,
+                  selectedPlaceIsFavorite: Boolean(selectedFavorite),
                   onActiveDayChange: setActiveDay,
                   onItineraryDisplayNameChange: setItineraryDisplayName,
                   onItineraryEmojiChange: setItineraryEmoji,
@@ -7471,9 +7459,9 @@ function App() {
                     className="mobile-place-add-favorite"
                     onClick={() => toggleFavorite(selectedPlace)}
                     aria-label="즐겨찾기"
-                    style={{ backgroundColor: isFavorite(selectedPlace) ? '#fee2e2' : '#f1f5f9', color: isFavorite(selectedPlace) ? '#ef4444' : '#9ca3af' }}
+                    style={{ backgroundColor: selectedFavorite ? '#fee2e2' : '#f1f5f9', color: selectedFavorite ? '#ef4444' : '#9ca3af' }}
                   >
-                    <Heart size={16} fill={isFavorite(selectedPlace) ? 'currentColor' : 'none'} />
+                    <Heart size={16} fill={selectedFavorite ? 'currentColor' : 'none'} />
                   </button>
                   <button
                     type="button"

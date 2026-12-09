@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import PlaceBusinessDetails from './PlaceBusinessDetails.jsx';
 import { GoogleMap, useJsApiLoader, OverlayViewF, InfoWindow, Polyline } from '@react-google-maps/api';
 import { AlertCircle, Heart, LocateFixed, MapPin, Menu, PlusCircle } from 'lucide-react';
+import { getGooglePlaceID } from './placeBusinessDetails.js';
 import { getMapAvailability } from './mapAvailability';
 import { getDisplayedRoutes, getRoutePoint, normalizeRouteSettings } from './itineraryRoutes';
 import MapSnapshotControl from './MapSnapshotControl';
@@ -116,7 +117,7 @@ export function SavedPlacesMapLoader({ onLoad }) {
 export default function MapPane({ mapData = {}, mapView = {}, actions = {}, formComponents = {} }) {
   const { savedPlaceEntries = [], userLocation, activeDay, itinerary = [], reserveItems = [], searchResult, dayColors = [] } = mapData;
   const { showFullRoute = false, showAllItineraryMarkers = false, pinPlacementEnabled = false, selectedPlace, useFloatingPlacePanel = false, windowWidth = 1024, sidebarOpen = true, activeTripId, isReadOnlyTrip = false, itineraryDisplayName = '', itineraryEmoji = '📍', itineraryTime = '' } = mapView;
-  const { onMapLoad, onMapUnmount, onMapClick, onTogglePinPlacement, onSelectedPlaceChange, onEditItineraryPlace, onMyLocation, onOpenSidebar, onToggleFavorite, isFavorite, onActiveDayChange, onItineraryDisplayNameChange, onItineraryEmojiChange, onItineraryTimeChange, onAddToItinerary } = actions;
+  const { onMapLoad, onMapUnmount, onMapClick, onTogglePinPlacement, onSelectedPlaceChange, onEditItineraryPlace, onMyLocation, onOpenSidebar, onToggleFavorite, selectedPlaceIsFavorite, onActiveDayChange, onItineraryDisplayNameChange, onItineraryEmojiChange, onItineraryTimeChange, onAddToItinerary } = actions;
   const { ItineraryEmojiPicker, PremiumTimeInput } = formComponents;
   const parseDay = (day) => parseInt(String(day).replace(/[^0-9]/g, '')) || 0;
   const mapAvailability = getMapAvailability(useGoogleMaps());
@@ -192,7 +193,7 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
           {/* Favorite Markers */}
           {savedPlaceEntries.map(({ place, name, address, position }, index) => position && (
             <CustomMapMarker
-              key={`fav-${place.id ?? place.placeId ?? index}`}
+              key={`fav-${place.id ?? getGooglePlaceID(place) ?? index}`}
               position={position}
               ariaLabel={`저장 장소 ${name}`}
               onClick={() => onSelectedPlaceChange({ ...place, name, loc: address })}
@@ -389,8 +390,8 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
                           padding: '5px',
                           borderRadius: '8px',
                           border: 'none',
-                          backgroundColor: isFavorite(selectedPlace) ? '#fee2e2' : '#f1f5f9',
-                          color: isFavorite(selectedPlace) ? '#ef4444' : '#9ca3af',
+                          backgroundColor: selectedPlaceIsFavorite ? '#fee2e2' : '#f1f5f9',
+                          color: selectedPlaceIsFavorite ? '#ef4444' : '#9ca3af',
                           cursor: 'pointer',
                           display: 'flex',
                           alignItems: 'center',
@@ -398,7 +399,7 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
                           transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
                         }}
                       >
-                        <Heart size={window.innerWidth < 768 ? 16 : 22} fill={isFavorite(selectedPlace) ? "currentColor" : "none"} />
+                        <Heart size={window.innerWidth < 768 ? 16 : 22} fill={selectedPlaceIsFavorite ? "currentColor" : "none"} />
                       </button>
                     </div>
                     <p style={{ fontSize: '9px', fontWeight: '800', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0, display: 'flex', alignItems: 'flex-start', gap: '4px', lineHeight: 1.2 }}>

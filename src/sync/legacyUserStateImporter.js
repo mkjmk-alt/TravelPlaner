@@ -1,3 +1,5 @@
+import { getGooglePlaceID } from '../placeBusinessDetails.js';
+
 const TRIP_KEY = 'world_pro_trips_v1';
 const SAVED_PLACE_KEY = 'world_pro_fav_v1';
 
@@ -76,17 +78,19 @@ export function convertLegacyUserStateRows(userID, rows, comparablePayload = (_t
         delete payload.sharedManagementToken;
       } else {
         const place = String(entry.loc || entry.location || entry.formatted_address || '').trim();
-        const name = String(entry.name || entry.displayName || '').trim();
-        if (!place && !entry.id && !entry.placeId && !entry.place_id) {
+        const legacyID = entry.id || entry.placeId || entry.place_id;
+        const googleID = getGooglePlaceID(entry);
+        if (!place && !legacyID && !googleID) {
           invalidEntries.push(describeInvalid(row.key, index, '저장 장소의 위치 또는 ID가 없습니다.'));
           return;
         }
         type = 'savedPlace';
         const stableSource = JSON.stringify(canonicalize({
           userID: String(userID || ''),
-          place: place.normalize('NFKC').toLocaleLowerCase() || name.normalize('NFKC').toLocaleLowerCase()
+          place: place.normalize('NFKC').toLocaleLowerCase()
         }));
-        recordID = String(entry.id || entry.placeId || entry.place_id || `legacy-${hashText(stableSource)}`);
+        // An address-only import may already exist under this hash, including rows with googlePlaceId.
+        recordID = String(legacyID || (place ? `legacy-${hashText(stableSource)}` : googleID));
         payload = { ...entry, id: recordID };
         if (!payload.loc && place) payload.loc = place;
       }
