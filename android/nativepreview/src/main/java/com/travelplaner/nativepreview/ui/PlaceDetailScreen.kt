@@ -15,7 +15,6 @@ import com.travelplaner.nativepreview.domain.*
 import com.travelplaner.nativepreview.map.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.*
 
 @Composable
 fun PlaceDetailScreen(model:TripViewModel,state:TripUiState,savedID:String,activeTripID:String,onActiveTrip:(String)->Unit,onBack:()->Unit) {
@@ -35,7 +34,7 @@ fun PlaceDetailScreen(model:TripViewModel,state:TripUiState,savedID:String,activ
             Text(row.draft.name,style=MaterialTheme.typography.headlineMedium)
             if(row.draft.loc.isNotBlank()) Text(row.draft.loc)
             if(row.draft.memo.isNotBlank()) Text(row.draft.memo)
-            val googleID=(row.payload["placeId"] as? JsonPrimitive)?.content?.takeIf { (row.payload["nativePlaceSource"] as? JsonPrimitive)?.content=="google" }
+            val googleID = row.payload.googlePlaceID()
             if(googleID!=null) {
                 mapState.resolved[googleID]?.let { GooglePlaceReference(it) } ?: Text("위치는 연결 후 확인할 수 있어요.")
                 TextButton(onClick={map.select(googleID)}) { Text("위치 다시 조회") }

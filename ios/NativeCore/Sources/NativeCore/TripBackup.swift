@@ -73,9 +73,17 @@ public enum TripBackup {
             for i in items.indices {
                 if items[i]["id"] == nil { items[i]["id"] = "import-\(sourceHash)-\(prefix)\(i)"; warnings.append("\(prefix)\(i) 장소 ID 보완") }
                 guard try keys.insert(ItemKey(json: items[i]["id"]!)).inserted else { throw BackupError.invalid("중복된 장소 ID가 있습니다.") }
-                guard let name = items[i]["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw BackupError.invalid("장소 이름을 확인해주세요.") }
-                for field in ["displayName", "loc", "time", "memo", "emoji"] {
+                for field in ["name", "displayName", "loc", "time", "memo", "emoji"] {
                     if let value = items[i][field] { guard value is String else { throw BackupError.invalid("장소 \(field) 형식이 잘못되었습니다.") } }
+                }
+                let name = (items[i]["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if name.isEmpty {
+                    guard let displayName = items[i]["displayName"] as? String,
+                          !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        throw BackupError.invalid("장소 이름을 확인해주세요.")
+                    }
+                    items[i]["name"] = displayName
+                    warnings.append("\(prefix)\(i) 표시 이름으로 장소 이름 보완")
                 }
                 if let time = items[i]["time"] as? String, !TripSchedule.validTime(time) { throw BackupError.invalid("잘못된 장소 시간이 있습니다.") }
             }

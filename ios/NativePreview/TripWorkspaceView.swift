@@ -413,7 +413,7 @@ struct TripWorkspaceView:View {
         let item = trip.flatMap { try? TripSchedule.items(in: section, trip: $0) }?.first { row in
             row["id"].flatMap { try? ItemKey(json: $0) } == key
         }
-        guard let id = item?["placeId"] as? String, (1...1024).contains(id.unicodeScalars.count) else {
+        guard let id = item.flatMap(PlacePresentation.googlePlaceID(in:)) else {
             placeFocusError = "이 장소에 저장된 지도 위치가 없어요."
             return
         }

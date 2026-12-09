@@ -72,8 +72,13 @@ object TripBackup {
                 val item = element.jsonObject.toMutableMap()
                 if ("id" !in item) { item["id"] = JsonPrimitive("import-$hash-$prefix$index"); warnings.add("$prefix$index 장소 ID 보완") }
                 require(keys.add(ItemKey.from(item.getValue("id")))) { "중복된 장소 ID가 있어요." }
-                require((item["name"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true) { "장소 이름을 확인해주세요." }
-                listOf("displayName", "loc", "time", "memo", "emoji").forEach { field -> require(field !in item || (item[field] as? JsonPrimitive)?.isString == true) { "장소 $field 형식이 잘못되었어요." } }
+                listOf("name", "displayName", "loc", "time", "memo", "emoji").forEach { field -> require(field !in item || (item[field] as? JsonPrimitive)?.isString == true) { "장소 $field 형식이 잘못되었어요." } }
+                if (item["name"]?.jsonPrimitive?.content.isNullOrBlank()) {
+                    val displayName = item["displayName"]?.jsonPrimitive
+                    require(displayName != null && displayName.content.isNotBlank()) { "장소 이름을 확인해주세요." }
+                    item["name"] = displayName
+                    warnings.add("$prefix$index 표시 이름으로 장소 이름 보완")
+                }
                 require(item["time"] == null || TripSchedule.validTime(item.getValue("time").jsonPrimitive.content)) { "잘못된 장소 시간이 있어요." }
                 JsonObject(item)
             })

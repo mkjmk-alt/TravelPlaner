@@ -2,6 +2,25 @@ import XCTest
 @testable import NativeCore
 
 final class TripBackupTests: XCTestCase {
+    func testDisplayNameFillsMissingOrBlankItemNamesAndPreservesFields() throws {
+        let fallback = "별칭"
+        let item: [String: Any] = ["displayName": fallback, "googlePlaceId": "g", "extra": ["nested": true]]
+        let bytes = try contractBytes("display-name-backup.json")
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        let candidate = try TripBackup.decode(bytes)
+        XCTAssertEqual(candidate.sourceBytes, bytes)
+        for section: ScheduleSection in [.day(1), .reserve] {
+            let result = try XCTUnwrap(TripSchedule.items(in: section, trip: candidate.trip).first)
+            XCTAssertEqual(result["name"] as? String, fallback)
+            for (field, value) in item { XCTAssertEqual(try jsonValue(result[field]!), try jsonValue(value)) }
+        }
+        for invalid: [String: Any] in [["name": 42, "displayName": fallback], ["displayName": " "],
+                                      ["name": "정상", "displayName": 42], ["displayName": fallback, "time": "24:00"]] {
+            raw["reserveItems"] = [invalid]
+            XCTAssertThrowsError(try TripBackup.decode(jsonValue(raw)))
+        }
+    }
+
     func testActualSystemPickerExportsRemainLossless() throws {
         for name in ["ios-export.json", "android-export.json"] {
             let bytes = try contractBytes(name)

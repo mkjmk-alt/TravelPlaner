@@ -120,8 +120,8 @@ struct ItineraryPlaceEditorView: View {
     private var sourceItem: [String: Any]? { originalItem ?? savedSource?.payload }
     private var googleID: String? {
         if case .google(let place)? = addSource { return place.placeID }
-        guard sourceItem?["nativePlaceSource"] as? String == "google" else { return nil }
-        return sourceItem?["placeId"] as? String
+        guard let sourceItem, sourceItem["nativePlaceSource"] as? String == "google" else { return nil }
+        return PlacePresentation.googlePlaceID(in: sourceItem)
     }
     private var googlePlace: MapSearchPlace? {
         let fallback: MapSearchPlace?
@@ -269,7 +269,7 @@ struct ItineraryPlaceEditorView: View {
         let displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = draft.loc.trimmingCharacters(in: .whitespacesAndNewlines)
-        let placeID = googleID ?? sourceItem.flatMap { BusinessPlaceDetailsView.googleID(in: $0) }
+        let placeID = googleID ?? sourceItem.flatMap(PlacePresentation.googlePlaceID(in:))
         let visitDate = day > 0 ? trip.flatMap { TripDate.date($0.startDate) }.flatMap {
             TripDate.calendar.date(byAdding: .day, value: day - 1, to: $0)
         }.map(TripDate.string) : nil

@@ -109,7 +109,7 @@ struct PlaceDetailView:View {
                     let place = row.presentation(resolved: map.resolved)
                     BusinessPlaceDetailsView(
                         title: place.name, address: place.address,
-                        placeID: BusinessPlaceDetailsView.googleID(in: row.payload), menuURL: row.draft.menuURL,
+                        placeID: row.googlePlaceID, menuURL: row.draft.menuURL,
                         coordinate: Coordinate.from(item: row.payload), accent: TripPlotRootTab.favorites.accent
                     )
                 }
@@ -148,14 +148,6 @@ struct BusinessPlaceDetailsView: View {
     @State private var details: GooglePlaceDetails?
     @State private var failed = false
     @State private var requestID = UUID()
-
-    static func googleID(in item: [String: Any]) -> String? {
-        for field in ["placeId", "googlePlaceId"] {
-            if let id = (item[field] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               (1...1024).contains(id.unicodeScalars.count) { return id }
-        }
-        return nil
-    }
 
     var body: some View {
         NavigationStack {

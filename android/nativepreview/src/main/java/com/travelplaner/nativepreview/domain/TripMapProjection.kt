@@ -14,21 +14,19 @@ object TripMapProjection {
     fun googlePlaceIDs(trip:TripDocument?,saved:List<SavedPlaceDocument>):List<String> {
         val items=saved.map { it.payload }.toMutableList()
         if(trip!=null) (listOf(ScheduleSection.Reserve)+(1..trip.dayCount).map { ScheduleSection.Day(it) }).forEach { items+=runCatching { TripSchedule.items(it,trip) }.getOrDefault(emptyList()) }
-        return items.mapNotNull { item ->
-            if((item["nativePlaceSource"] as? JsonPrimitive)?.content!="google") null
-            else (item["placeId"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.codePointCount(0,it.length) in 1..1024 }
-        }.distinct().sorted()
+        return items.filter { (it["nativePlaceSource"] as? JsonPrimitive)?.content == "google" || Coordinate.from(it) == null }
+            .mapNotNull { it.googlePlaceID() }.distinct().sorted()
     }
     fun make(trip: TripDocument?,saved: List<SavedPlaceDocument>,resolved: Map<String,ResolvedPlace>,now: Long = System.currentTimeMillis()): MapProjection {
         val markers = mutableListOf<MapMarker>(); val routes = mutableListOf<MapRoute>(); var missing = 0
         val seen = mutableSetOf<String>()
         fun coordinate(item: JsonObject): Coordinate? {
-            if ((item["nativePlaceSource"] as? JsonPrimitive)?.content == "google") {
-                val id = (item["placeId"] as? JsonPrimitive)?.content ?: return null
-                val found = resolved[id] ?: return null
-                return found.coordinate.takeIf { found.placeID == id && now >= found.fetchedAt && now - found.fetchedAt < 300000 }
+            if ((item["nativePlaceSource"] as? JsonPrimitive)?.content != "google") {
+                Coordinate.from(item)?.let { return it }
             }
-            return Coordinate.from(item)
+            val id = item.googlePlaceID() ?: return null
+            val found = resolved[id] ?: return null
+            return found.coordinate.takeIf { found.placeID == id && now >= found.fetchedAt && now - found.fetchedAt < 300000 }
         }
         fun key(vararg parts: String) = JsonArray(parts.map(::JsonPrimitive)).toString()
         if (trip != null) {

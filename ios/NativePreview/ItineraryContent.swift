@@ -62,12 +62,12 @@ struct ItineraryContent: View {
         }) { target in
             if let trip {
                 let isRouteOrderFixed = TripSchedule.isRouteOrderFixed(target.item)
-                let mapReference = (target.item["placeId"] as? String).flatMap { map.resolved[$0] }
+                let mapReference = PlacePresentation.googlePlaceID(in: target.item).flatMap { map.resolved[$0] }
                 ItineraryPlaceActionsSheet(
                     title: TripMapProjection.placeLabel(target.item, resolved: map.resolved),
                     icon: target.item["emoji"] as? String ?? "📍",
                     address: placeAddress(target.item),
-                    storedCoordinate: target.item["placeId"] == nil ? Coordinate.from(item: target.item) : nil,
+                    storedCoordinate: PlacePresentation.googlePlaceID(in: target.item) == nil ? Coordinate.from(item: target.item) : nil,
                     googleAttributions: PlaceDraft(item: target.item).loc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? mapReference?.attribution : nil,
                     section: target.section, trip: trip,
@@ -118,7 +118,7 @@ struct ItineraryContent: View {
                 let draft = PlaceDraft(item: target.item)
                 BusinessPlaceDetailsView(
                     title: TripMapProjection.placeLabel(target.item, resolved: map.resolved), address: placeAddress(target.item),
-                    placeID: BusinessPlaceDetailsView.googleID(in: target.item), menuURL: draft.menuURL,
+                    placeID: PlacePresentation.googlePlaceID(in: target.item), menuURL: draft.menuURL,
                     visitDate: visitDate, visitTime: draft.time, coordinate: Coordinate.from(item: target.item), accent: accent
                 )
             }
@@ -378,7 +378,7 @@ struct ItineraryContent: View {
     private func placeAddress(_ item: [String: Any]) -> String {
         let address = (item["loc"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !address.isEmpty { return address }
-        guard let placeID = item["placeId"] as? String else { return "" }
+        guard let placeID = PlacePresentation.googlePlaceID(in: item) else { return "" }
         return map.resolved[placeID]?.address.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 

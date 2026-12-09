@@ -73,8 +73,8 @@ public enum TripMapProjection {
         }
         var seen = Set<String>()
         let ids = items.compactMap { item -> String? in
-            guard item["nativePlaceSource"] as? String == "google",let id=item["placeId"] as? String,
-                  (1...1024).contains(id.unicodeScalars.count), seen.insert(id).inserted else { return nil }
+            guard item["nativePlaceSource"] as? String == "google" || Coordinate.from(item: item) == nil,
+                  let id = PlacePresentation.googlePlaceID(in: item), seen.insert(id).inserted else { return nil }
             return id
         }
         return inVisitOrder ? ids : ids.sorted()
@@ -118,12 +118,12 @@ public enum TripMapProjection {
     }
 
     private static func coordinate(_ item: [String: Any], resolved: [String: ResolvedPlace], now: Date) -> Coordinate? {
-        if item["nativePlaceSource"] as? String == "google" {
-            guard let id = item["placeId"] as? String, let found = resolved[id], found.placeID == id,
-                  (0..<300).contains(now.timeIntervalSince(found.fetchedAt)) else { return nil }
-            return found.coordinate
+        if item["nativePlaceSource"] as? String != "google", let point = Coordinate.from(item: item) {
+            return point
         }
-        return Coordinate.from(item: item)
+        guard let id = PlacePresentation.googlePlaceID(in: item), let found = resolved[id], found.placeID == id,
+              (0..<300).contains(now.timeIntervalSince(found.fetchedAt)) else { return nil }
+        return found.coordinate
     }
 
     static func itineraryCoordinate(_ item: [String: Any], resolved: [String: ResolvedPlace], now: Date) -> Coordinate? {
@@ -134,8 +134,8 @@ public enum TripMapProjection {
         let display = item["displayName"] as? String ?? ""
         if !display.isEmpty { return display }
         let name = item["name"] as? String ?? "이름 없는 장소"
-        if name == PlaceDraft.mapSelectionName, item["nativePlaceSource"] as? String == "google",
-           let id = item["placeId"] as? String, let place = resolved[id], place.placeID == id,
+        if name == PlaceDraft.mapSelectionName,
+           let id = PlacePresentation.googlePlaceID(in: item), let place = resolved[id], place.placeID == id,
            !place.displayName.isEmpty, (0..<300).contains(now.timeIntervalSince(place.fetchedAt)) {
             return place.displayName
         }

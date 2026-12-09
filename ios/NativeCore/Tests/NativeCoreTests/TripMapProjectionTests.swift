@@ -92,6 +92,44 @@ final class TripMapProjectionTests: XCTestCase {
         for value: Any in [true, "35", "NaN", NSNull()] { XCTAssertNil(Coordinate.from(item: ["lat":value,"lng":1])) }
         XCTAssertNotNil(try Coordinate(latitude: -90, longitude: -180))
     }
+    func testLegacySyncUsesExistingRecordIDsAndImportsGoogleOnlyRows() throws {
+        func record(_ payload: [String: Any]) -> [String: Any]? {
+            SavedPlaceDocument.legacySyncPayload(payload, userID: "u")
+        }
+        let aliased = try XCTUnwrap(record(["googlePlaceId": " g ", "extra": ["kept": true]]))
+        XCTAssertEqual(aliased["id"] as? String, "g")
+        XCTAssertEqual(aliased["googlePlaceId"] as? String, " g ")
+        XCTAssertEqual(aliased["extra"] as? [String: Bool], ["kept": true])
+        XCTAssertEqual(record(["id": 17, "placeId": "p", "googlePlaceId": "g"])?["id"] as? String, "17")
+        XCTAssertEqual(record(["placeId": "p", "place_id": "s", "googlePlaceId": "g"])?["id"] as? String, "p")
+        XCTAssertEqual(record(["place_id": "s", "googlePlaceId": "g"])?["id"] as? String, "s")
+        XCTAssertEqual(record(["loc": " Busan ", "googlePlaceId": "g"])?["id"] as? String, "legacy-1r2lpfefchshdu")
+        XCTAssertNil(record(["googlePlaceId": 42]))
+        XCTAssertNil(record(["googlePlaceId": " "]))
+        XCTAssertNil(record(["googlePlaceId": String(repeating: "a", count: 201)]))
+    }
+
+    func testLegacyGoogleAliasesLocateSavedPlaces() throws {
+        let now = Date(), point = try Coordinate(latitude: 37, longitude: 127)
+        let detail = ResolvedPlace(placeID: "g", coordinate: point, displayName: "지도 장소", address: "", attribution: [], fetchedAt: now)
+        for field in ["googlePlaceId", "place_id", "placeId"] {
+            let row = SavedPlaceDocument(id: "saved", sourceKey: "", payload: [field: " g "], createdAt: 1, updatedAt: 1)
+            XCTAssertEqual(TripMapProjection.googlePlaceIDs(trip: nil, saved: [row]), ["g"])
+            let result = TripMapProjection.make(trip: nil, saved: [row], resolved: ["g": detail], now: now)
+            XCTAssertEqual(result.markers.first?.coordinate, point)
+        }
+    }
+
+    func testAliasDoesNotDisplaceExistingCoordinatesOrNativeReference() throws {
+        let legacy = SavedPlaceDocument(id: "saved", sourceKey: "", payload: ["googlePlaceId": "g", "lat": 1, "lng": 2],
+                                        createdAt: 1, updatedAt: 1)
+        XCTAssertTrue(TripMapProjection.googlePlaceIDs(trip: nil, saved: [legacy]).isEmpty)
+        XCTAssertEqual(TripMapProjection.make(trip: nil, saved: [legacy], resolved: [:]).markers.first?.coordinate,
+                       try Coordinate(latitude: 1, longitude: 2))
+        let native: [String: Any] = ["nativePlaceSource": "google", "placeId": "original", "googlePlaceId": "alias"]
+        XCTAssertEqual(PlacePresentation.googlePlaceID(in: native), "original")
+    }
+
     func testGoogleReferenceExpiryNeverUsesDurableCoordinates() throws {
         let now = Date(timeIntervalSince1970: 1000), coordinate = try Coordinate(latitude: 37, longitude: 127)
         let row = SavedPlaceDocument(id: "favorite", sourceKey: "google:Place-A", payload: ["name":"내 장소","placeId":"Place-A","nativePlaceSource":"google","lat":1,"lng":2], createdAt: 1, updatedAt: 1)

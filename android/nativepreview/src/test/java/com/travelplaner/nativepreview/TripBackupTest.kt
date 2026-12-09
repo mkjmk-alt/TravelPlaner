@@ -6,6 +6,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TripBackupTest {
+    @Test fun displayNameFillsMissingOrBlankItemNamesAndPreservesFields() {
+        val item = Json.parseToJsonElement("""{"displayName":"별칭","googlePlaceId":"g","extra":{"nested":true}}""").jsonObject
+        val bytes = contractBytes("display-name-backup.json")
+        val raw = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+        val candidate = TripBackup.decode(bytes)
+        assertArrayEquals(bytes, candidate.sourceBytes)
+        for (section in listOf(ScheduleSection.Day(1), ScheduleSection.Reserve)) {
+            val result = TripSchedule.items(section, candidate.trip).single()
+            assertEquals(item["displayName"], result["name"])
+            item.forEach { (field, value) -> assertEquals(value, result[field]) }
+        }
+        for (invalid in listOf("""{"name":42,"displayName":"별칭"}""", """{"displayName":" "}""",
+                               """{"name":"정상","displayName":42}""", """{"displayName":"별칭","time":"24:00"}""")) {
+            val bad = JsonObject(raw + ("reserveItems" to JsonArray(listOf(Json.parseToJsonElement(invalid)))))
+            assertThrows(IllegalArgumentException::class.java) { TripBackup.decode(bad.toString().encodeToByteArray()) }
+        }
+    }
+
     @Test fun actualSystemPickerExportsRemainLossless() {
         listOf("ios-export.json", "android-export.json").forEach { name ->
             val bytes = contractBytes(name); val raw = Json.parseToJsonElement(bytes.decodeToString()).jsonObject

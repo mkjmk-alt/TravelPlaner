@@ -25,6 +25,7 @@ private struct RemoteSyncRecord {
 
 private struct SyncBaseline: Codable {
     var records: [String: Entry] = [:]
+    var recoveredLegacyGooglePlaces: Bool?
 
     struct Entry: Codable {
         let revision: Int
@@ -81,10 +82,30 @@ final class NativeAccountSyncService {
         try checkScope(session, store: store)
         var remoteKeys = Set(remote.map { Self.key($0.type, $0.id) })
         var baseline = try loadBaseline(userID: session.userID)
-        if baseline.records.isEmpty {
-            for candidate in try await listLegacyRecords(userID: session.userID, accessToken: session.accessToken)
+        let initialImport = baseline.records.isEmpty
+        if initialImport || baseline.recoveredLegacyGooglePlaces != true {
+            var recoveryExclusions: Set<String>?
+            if !initialImport {
+                let prefix = Self.key(.savedPlace, "")
+                var known = Set(baseline.records.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+                for row in remote where row.type == .savedPlace {
+                    known.insert(row.id)
+                    if let payload = row.payload { known.formUnion(PlacePresentation.googlePlaceIDs(in: payload)) }
+                }
+                for row in store.savedPlaces {
+                    known.insert(row.id)
+                    known.formUnion(PlacePresentation.googlePlaceIDs(in: row.payload))
+                }
+                recoveryExclusions = known
+            }
+            for candidate in try await listLegacyRecords(userID: session.userID, accessToken: session.accessToken,
+                                                         recoveryExclusions: recoveryExclusions)
             where !remoteKeys.contains(Self.key(candidate.type, candidate.id)) {
                 try checkScope(session, store: store)
+                // Check current local state after each await, including a matching place stored under another ID.
+                if !initialImport && store.savedPlaces.contains(where: {
+                    $0.id == candidate.id || PlacePresentation.googlePlaceIDs(in: $0.payload).contains(candidate.id)
+                }) { continue }
                 let result = try await apply(type: candidate.type, id: candidate.id, payload: Self.syncPayload(candidate),
                                              deletedAt: nil, expectedRevision: 0, accessToken: session.accessToken)
                 guard let record = result.record else { throw NativeAccountError.invalidResponse }
@@ -223,6 +244,7 @@ final class NativeAccountSyncService {
         }
 
         try checkScope(session, store: store)
+        baseline.recoveredLegacyGooglePlaces = true
         try saveBaseline(baseline, userID: session.userID)
         return NativeSyncSummary(downloaded: downloaded, uploaded: uploaded, deleted: deleted, conflicts: conflicts, review: review)
     }
@@ -322,16 +344,30 @@ final class NativeAccountSyncService {
         return result
     }
 
-    private func listLegacyRecords(userID: String, accessToken: String) async throws -> [NativeSyncLocalRecord] {
+    private func listLegacyRecords(userID: String, accessToken: String,
+                                   recoveryExclusions: Set<String>?) async throws -> [NativeSyncLocalRecord] {
         let data = try await client.dataRequest(
             path: "rest/v1/user_state",
             query: [URLQueryItem(name: "select", value: "key,value"),
                     URLQueryItem(name: "user_id", value: "eq.\(userID)"),
-                    URLQueryItem(name: "key", value: "in.(world_pro_trips_v1,world_pro_fav_v1)")],
+                    URLQueryItem(name: "key", value: recoveryExclusions == nil
+                                 ? "in.(world_pro_trips_v1,world_pro_fav_v1)" : "eq.world_pro_fav_v1")],
             accessToken: accessToken
         )
         guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw NativeAccountError.invalidResponse
+        }
+        if let recoveryExclusions {
+            var places: [[String: Any]] = []
+            for row in rows where row["key"] as? String == "world_pro_fav_v1" {
+                guard let entries = row["value"] as? [Any] else { throw NativeAccountError.invalidResponse }
+                places += entries.compactMap { $0 as? [String: Any] }
+            }
+            return SavedPlaceDocument.legacyGoogleRecoveryPayloads(places, userID: userID, excluding: recoveryExclusions)
+                .compactMap { payload in
+                    guard let id = payload["id"] as? String else { return nil }
+                    return NativeSyncLocalRecord(type: .savedPlace, id: id, payload: payload)
+                }
         }
         var candidates: [String: NativeSyncLocalRecord] = [:]
         var duplicateKeys = Set<String>()
@@ -352,11 +388,10 @@ final class NativeAccountSyncService {
                     payload.removeValue(forKey: "sharedManagementToken")
                     type = .trip
                 } else {
-                    let place = String(describing: payload["loc"] ?? payload["location"] ?? payload["formatted_address"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    let name = String(describing: payload["name"] ?? payload["displayName"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !place.isEmpty || payload["id"] != nil || payload["placeId"] != nil || payload["place_id"] != nil else { continue }
-                    id = String(describing: payload["id"] ?? payload["placeId"] ?? payload["place_id"] ?? Self.legacyPlaceID(userID: userID, place: place, name: name))
-                    if payload["loc"] == nil, !place.isEmpty { payload["loc"] = place }
+                    guard let saved = SavedPlaceDocument.legacySyncPayload(payload, userID: userID),
+                          let recordID = saved["id"] as? String else { continue }
+                    payload = saved
+                    id = recordID
                     type = .savedPlace
                 }
                 guard id.count <= 200 else { continue }
@@ -430,24 +465,6 @@ final class NativeAccountSyncService {
 
     private static func key(_ type: NativeSyncRecordType, _ id: String) -> String { "\(type.rawValue):\(id)" }
 
-    private static func legacyPlaceID(userID: String, place: String, name: String) -> String {
-        let normalizedPlace = place.precomposedStringWithCompatibilityMapping.lowercased()
-        let normalizedName = name.precomposedStringWithCompatibilityMapping.lowercased()
-        let stablePlace = normalizedPlace.isEmpty ? normalizedName : normalizedPlace
-        guard let identityData = try? JSONSerialization.data(withJSONObject: ["place": stablePlace, "userID": userID],
-                                                             options: [.sortedKeys, .withoutEscapingSlashes]),
-              let identity = String(data: identityData, encoding: .utf8) else { return "legacy-unavailable" }
-        var first: UInt32 = 0x811c9dc5
-        var second: UInt32 = 0x9e3779b9
-        for (index, unit) in identity.utf16.enumerated() {
-            first = (first ^ UInt32(unit)) &* 0x01000193
-            second = (second ^ (UInt32(unit) &+ UInt32(index))) &* 0x85ebca6b
-        }
-        return "legacy-\(firstString(first))\(firstString(second))\(String(identity.utf16.count, radix: 36))"
-    }
-
-    private static func firstString(_ value: UInt32) -> String { String(value, radix: 36) }
-
     private func scopeURL(userID: String) throws -> URL {
         guard let uuid = UUID(uuidString: userID) else { throw NativeAccountError.invalidResponse }
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -458,7 +475,9 @@ final class NativeAccountSyncService {
 
     private func loadBaseline(userID: String) throws -> SyncBaseline {
         let url = try scopeURL(userID: userID).appendingPathComponent("sync-baseline.json")
-        guard let data = try? Data(contentsOf: url) else { return SyncBaseline() }
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return SyncBaseline() }
         return try JSONDecoder().decode(SyncBaseline.self, from: data)
     }
 

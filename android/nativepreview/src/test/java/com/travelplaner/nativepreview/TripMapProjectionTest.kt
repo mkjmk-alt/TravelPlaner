@@ -45,6 +45,27 @@ class TripMapProjectionTest {
         }
         assertEquals(-90.0,Coordinate(-90.0,-180.0).latitude,0.0)
     }
+    @Test fun legacyGoogleAliasesLocateSavedPlaces() {
+        val point = Coordinate(37.0, 127.0)
+        val detail = ResolvedPlace("g", point, "지도 장소", "", emptyList(), 1000)
+        for (field in listOf("googlePlaceId", "place_id", "placeId")) {
+            val row = SavedPlaceDocument("saved", "", buildJsonObject { put(field, " g ") }, 1, 1)
+            assertEquals(listOf("g"), TripMapProjection.googlePlaceIDs(null, listOf(row)))
+            val result = TripMapProjection.make(null, listOf(row), mapOf("g" to detail), 1000)
+            assertEquals(point, result.markers.firstOrNull()?.coordinate)
+        }
+    }
+
+    @Test fun aliasDoesNotDisplaceExistingCoordinatesOrNativeReference() {
+        val legacy = SavedPlaceDocument("saved", "", buildJsonObject {
+            put("googlePlaceId", "g"); put("lat", 1); put("lng", 2)
+        }, 1, 1)
+        assertTrue(TripMapProjection.googlePlaceIDs(null, listOf(legacy)).isEmpty())
+        assertEquals(Coordinate(1.0, 2.0), TripMapProjection.make(null, listOf(legacy), emptyMap()).markers.single().coordinate)
+        val native = buildJsonObject { put("nativePlaceSource", "google"); put("placeId", "original"); put("googlePlaceId", "alias") }
+        assertEquals("original", native.googlePlaceID())
+    }
+
     @Test fun googleExpiryDoesNotFallBackToStoredCoordinate() {
         val row = SavedPlaceDocument("favorite","google:Place-A",Json.parseToJsonElement("""{"name":"내 장소","placeId":"Place-A","nativePlaceSource":"google","lat":1,"lng":2}""").jsonObject,1,1)
         val point = Coordinate(37.0,127.0)
