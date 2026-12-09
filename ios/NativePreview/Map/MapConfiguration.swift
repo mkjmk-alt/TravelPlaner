@@ -4,7 +4,12 @@ import GoogleMaps
 import GooglePlaces
 
 enum MapConfiguration {
-    static var key: String? { NativeMapConfiguration.key(Bundle.main.object(forInfoDictionaryKey:"TripPlotMapsAPIKey") as? String) }
+    static var key: String? {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-TripPlotDisableMapsForTesting") { return nil }
+        #endif
+        return NativeMapConfiguration.key(Bundle.main.object(forInfoDictionaryKey: "TripPlotMapsAPIKey") as? String)
+    }
     @MainActor private static var initialized=false
     @MainActor static func configure() -> Bool {
         guard let key else { return false }

@@ -25,6 +25,8 @@
 
 iOS에서는 `ios/TravelPlaner.xcodeproj`의 **TripPlotNativePreview** 스킴을 선택합니다.
 
+iPhone 네이티브 UI 전체 테스트는 프로젝트 루트에서 `python3 scripts/test-native-ios.py`로 실행합니다. Xcode, iOS 시뮬레이터 런타임, Python 3, OpenSSL이 필요합니다. 실행기는 새 시뮬레이터에 서명된 앱과 파일 선택기용 백업 세 개를 설치하고, 공유·계정 테스트를 위해 `localhost:19471`에서 임시 HTTPS 서버를 실행합니다. 해당 시뮬레이터에만 테스트 인증서를 신뢰하도록 설정합니다. 종료 시 시뮬레이터와 서버를 정리하며 출력한 경로에 `.xcresult`를 보관합니다. `--without-sharing`을 지정하면 공유·계정 테스트 네 개를 건너뜁니다.
+
 ```bash
 swift test --package-path ios/NativeCore
 cd ios

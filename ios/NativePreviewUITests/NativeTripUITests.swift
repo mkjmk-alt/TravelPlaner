@@ -1,6 +1,12 @@
 import XCTest
 
 final class NativeTripUITests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        XCUIDevice.shared.orientation = .portrait
+        continueAfterFailure = false
+    }
+
     private func launchSharingFixture() throws -> XCUIApplication {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["TRIPPLOT_SHARING_FIXTURE"] == "localhost:19471",
                           "Requires the loopback HTTPS fixture and a simulator build pointed at it.")
@@ -62,8 +68,11 @@ final class NativeTripUITests: XCTestCase {
         let share = app.buttons["일정 공유"]
         for _ in 0..<5 where !share.isHittable { app.swipeUp() }
         share.tap()
-        app.buttons["현재 일정 공유 링크 만들기"].tap()
-        XCTAssertTrue(app.buttons["공유 링크 보내기"].waitForExistence(timeout: 8))
+        let publish = app.buttons["현재 일정 공유 링크 만들기"]
+        XCTAssertTrue(publish.waitForExistence(timeout: 5))
+        XCTAssertTrue(publish.isEnabled)
+        publish.tap()
+        XCTAssertTrue(app.buttons["공유 링크 보내기"].waitForExistence(timeout: 8), app.debugDescription)
         app.terminate()
         app.launch()
         app.tabBars.buttons["내 여행"].tap()
@@ -83,18 +92,35 @@ final class NativeTripUITests: XCTestCase {
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "계정 및 동기화")).firstMatch.tap()
         let email = app.textFields["nativeAccountEmail"]
         let remove = app.buttons["nativeAccountDelete"]
-        if !remove.exists {
-            email.tap()
-            email.typeText("fixture@example.invalid")
-            let password = app.secureTextFields["nativeAccountPassword"]
-            password.tap()
-            password.typeText("fixture-only\n")
-            app.buttons["nativeAccountSubmit"].tap()
-            let declineSave = app.sheets.buttons.matching(NSPredicate(format: "label IN %@", ["지금 안 함", "Not Now"])).firstMatch
-            if declineSave.waitForExistence(timeout: 5) { declineSave.tap() }
+        let signOut = app.buttons["nativeAccountSignOut"]
+        if signOut.exists {
+            revealExpenseControl(signOut, in: app)
+            signOut.tap()
         }
-        for _ in 0..<6 where !remove.isHittable { app.swipeUp() }
-        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        email.tap()
+        email.typeText("fixture@example.invalid")
+        let password = app.secureTextFields["nativeAccountPassword"]
+        password.tap()
+        password.typeText("fixture-only\n")
+        app.buttons["nativeAccountSubmit"].tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+
+        // Password AutoFill can present a second system sheet immediately after the first is dismissed.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let declineLabel = NSPredicate(format: "label IN %@", ["지금 안 함", "Not Now"])
+        let systemDecline = springboard.buttons.matching(declineLabel).firstMatch
+        let appDecline = app.sheets.buttons.matching(declineLabel).firstMatch
+        for _ in 0..<4 {
+            let button = systemDecline.exists ? systemDecline : appDecline
+            guard button.waitForExistence(timeout: 2) else { break }
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            _ = button.waitForNonExistence(timeout: 1)
+        }
+        XCTAssertFalse(systemDecline.exists || appDecline.exists, "Password save prompt still covers account actions")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: remove)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 20), .completed)
+        revealExpenseControl(remove, in: app)
         remove.tap()
         let confirmation = app.alerts["이 계정을 영구 삭제할까요?"]
         XCTAssertTrue(confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "fixture@example.invalid"))
@@ -119,73 +145,157 @@ final class NativeTripUITests: XCTestCase {
         createButton.tap()
     }
 
+    private func createTrip(named name: String, in app: XCUIApplication) {
+        tapNewTrip(in: app)
+        let title = app.textFields["tripNameField"]
+        title.tap()
+        title.typeText(name)
+        app.buttons["saveTripButton"].tap()
+        XCTAssertTrue(app.buttons["tripManagementButton"].waitForExistence(timeout: 8))
+    }
+
+    private func openManualPlaceEditor(named name: String, in app: XCUIApplication) {
+        app.tabBars.buttons["저장"].tap()
+        app.buttons["savedPlaceAddManual"].tap()
+        let title = app.textFields["savedPlaceName"]
+        title.tap()
+        title.typeText(name)
+        app.buttons["savedPlaceSave"].tap()
+        let search = app.textFields["savedPlaceSearch"]
+        search.tap()
+        search.typeText(name)
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "saved-row-")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        app.buttons["일정에 추가"].tap()
+        XCTAssertTrue(app.buttons["savePlace"].waitForExistence(timeout: 5))
+    }
+
+    private func memoField(in app: XCUIApplication) -> XCUIElement {
+        let additional = app.buttons["추가 정보 (선택)"]
+        let save = app.buttons["savePlace"]
+        for _ in 0..<8 {
+            if additional.exists, additional.isHittable, additional.frame.maxY < save.frame.minY { break }
+            scrollEditor(in: app)
+        }
+        XCTAssertTrue(additional.isHittable)
+        additional.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        let memo = app.descendants(matching: .any)["placeMemo"].firstMatch
+        for _ in 0..<8 {
+            if memo.exists, memo.isHittable, memo.frame.midY < save.frame.minY { break }
+            scrollEditor(in: app)
+        }
+        XCTAssertTrue(memo.isHittable, app.debugDescription)
+        return memo
+    }
+
+    private func scrollEditor(in app: XCUIApplication) {
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.65))
+        let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.24))
+        origin.press(forDuration: 0.05, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.25)
+    }
+
+    private func showTimeline(section: String, in app: XCUIApplication) {
+        let trips = app.tabBars.buttons["내 여행"]
+        if !trips.isSelected { trips.tap() }
+        XCTAssertTrue(app.buttons["tripManagementButton"].waitForExistence(timeout: 5))
+        let full = app.buttons["splitListFull"]
+        if full.exists { full.tap() }
+        let day = app.buttons[section]
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+    }
+
+    private func timelineRow(named name: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                         "show-itinerary-place-", name)).firstMatch
+    }
+
     func testLandscapeEditorCanScrollAndSave() {
         XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication(); app.launch()
-        app.tabBars.buttons["내 여행"].tap()
-        for _ in 0..<4 {
-            if app.buttons["newTripButton"].exists { break }
-            app.navigationBars.buttons.element(boundBy: 0).tap()
-        }
-        for _ in 0..<12 {
-            let button = app.buttons["newTripButton"]
-            if button.isHittable && button.frame.maxY < app.frame.maxY * 0.85 { break }
-            app.swipeUp()
-        }
-        app.buttons["newTripButton"].tap()
-        if !app.textFields["tripNameField"].waitForExistence(timeout: 5) { print("LAYOUT_TREE", app.debugDescription) }
-        app.textFields["tripNameField"].tap(); app.textFields["tripNameField"].typeText("LayoutQA-\(Int(Date().timeIntervalSince1970))")
-        app.buttons["saveTripButton"].tap()
-        for _ in 0..<12 {
-            let button = app.buttons["openItinerary"]
-            if button.exists && button.isHittable && button.frame.maxY < app.frame.maxY * 0.85 { break }
-            app.swipeUp()
-        }
-        app.buttons["openItinerary"].tap(); app.buttons["addPlace"].tap()
-        app.textFields["placeName"].tap(); app.textFields["placeName"].typeText("Landscape place\n")
+        let app = XCUIApplication()
+        app.launch()
+        let suffix = UUID().uuidString.prefix(6)
+        let place = "Landscape place \(suffix)"
+        createTrip(named: "LayoutQA-\(suffix)", in: app)
+        openManualPlaceEditor(named: place, in: app)
         XCUIDevice.shared.orientation = .landscapeLeft
-        defer { XCUIDevice.shared.orientation = .portrait }
-        // Multiline SwiftUI TextField is exposed as TextView at accessibility sizes.
-        let memo = app.descendants(matching: .any).matching(identifier: "placeMemo").firstMatch
-        for _ in 0..<12 {
-            if memo.isHittable { break }
-            // In landscape the keyboard covers the screen midpoint; scroll the form,
-            // not the keyboard's suggestion row where a full-screen swipe begins.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.35))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.18)))
-        }
-        if !memo.exists { print("MEMO_LAYOUT_TREE", app.debugDescription) }
-        memo.tap(); memo.typeText("large text memo")
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let memo = memoField(in: app)
+        memo.tap()
+        memo.typeText("large text memo")
         XCTAssertTrue(app.buttons["savePlace"].isHittable)
-        let capture = XCTAttachment(screenshot: app.screenshot()); capture.name = "landscape-editor-save"; capture.lifetime = .keepAlways; add(capture)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "landscape-editor-save"
+        capture.lifetime = .keepAlways
+        add(capture)
         app.buttons["savePlace"].tap()
-        XCTAssertTrue(app.buttons["addPlace"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["일정에 추가"].waitForExistence(timeout: 5))
         XCUIDevice.shared.orientation = .portrait
-        for _ in 0..<12 { if app.staticTexts["large text memo"].exists { break }; app.swipeUp() }
-        if !app.staticTexts["large text memo"].exists { print("SAVED_LAYOUT_TREE", app.debugDescription) }
-        XCTAssertTrue(app.staticTexts["large text memo"].exists)
+        showTimeline(section: "section-reserve", in: app)
+        let row = timelineRow(named: place, in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("large text memo"))
     }
+
+    private func openBackup(in app: XCUIApplication) {
+        app.tabBars.buttons["더보기"].tap()
+        let features = app.buttons["native-more-features-toggle"]
+        revealExpenseControl(features, in: app)
+        if features.value as? String != "펼침" { features.tap() }
+        let backup = app.buttons["여행 백업 가져오기·내보내기"]
+        revealExpenseControl(backup, in: app)
+        backup.tap()
+        XCTAssertTrue(app.navigationBars["여행 백업"].waitForExistence(timeout: 5))
+    }
+
+    private func pickerCancel(in app: XCUIApplication) -> XCUIElement {
+        app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].buttons
+            .matching(NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])).firstMatch
+    }
+
     func testSystemFilePickerOpensAndCancels() {
-        let app = XCUIApplication(); app.launch(); app.tabBars.buttons["더보기"].tap()
-        app.buttons["backupImport"].tap(); app.buttons["backupImport"].tap()
-        let cancel = app.buttons["Cancel"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        let app = XCUIApplication(); app.launch()
+        openBackup(in: app)
+        app.buttons["backupImport"].tap()
+        let cancel = pickerCancel(in: app)
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
         cancel.tap()
         XCTAssertTrue(app.buttons["backupImport"].waitForExistence(timeout: 5))
     }
     func testSystemFileImportPreviewAndRepeat() {
-        let app = XCUIApplication(); app.launch(); app.tabBars.buttons["더보기"].tap()
-        app.buttons["backupImport"].tap()
+        let app = XCUIApplication(); app.launch()
+        openBackup(in: app)
         func select(_ name: String) {
             for _ in 0..<12 { if app.buttons["backupImport"].isHittable { break }; app.swipeDown() }
             app.buttons["backupImport"].tap()
-            XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 8))
-            app.buttons.matching(identifier: "둘러보기").allElementsBoundByIndex.last?.tap()
-            if app.staticTexts["나의 iPhone"].waitForExistence(timeout: 2) { app.staticTexts["나의 iPhone"].tap() }
-            if app.staticTexts["TripPlot Native"].waitForExistence(timeout: 2) { app.staticTexts["TripPlot Native"].tap() }
-            let file = app.cells.containing(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
-            if !file.waitForExistence(timeout: 5) { print("IMPORT_PICKER_TREE", app.debugDescription) }
-            XCTAssertTrue(file.exists); file.tap()
+            XCTAssertTrue(app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].waitForExistence(timeout: 8))
+            let browse = app.buttons.matching(NSPredicate(format: "label IN %@", ["둘러보기", "Browse"])).firstMatch
+            if browse.exists && !browse.isSelected { browse.tap() }
+            let browser = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
+            func folderTitle(_ name: String) -> XCUIElement {
+                browser.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            }
+            let fixtureName = "00-TripPlot-Backup-Fixtures"
+            let fixtures = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", fixtureName)).firstMatch
+            if folderTitle(fixtureName).exists {
+                browser.buttons["BackButton"].tap()
+                XCTAssertTrue(folderTitle("TripPlot Native").waitForExistence(timeout: 5))
+            }
+            if !folderTitle("TripPlot Native").exists && !fixtures.exists {
+                let location = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["나의 iPhone", "On My iPhone"])).firstMatch
+                if location.exists { location.tap() }
+                let appFolder = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "TripPlot Native")).firstMatch
+                XCTAssertTrue(appFolder.waitForExistence(timeout: 5), app.debugDescription)
+                appFolder.tap()
+            }
+            XCTAssertTrue(fixtures.waitForExistence(timeout: 5), app.debugDescription)
+            fixtures.tap()
+            XCTAssertTrue(folderTitle(fixtureName).waitForExistence(timeout: 5))
+            let file = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(file.waitForExistence(timeout: 5))
+            file.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            XCTAssertTrue(browser.waitForNonExistence(timeout: 5), app.debugDescription)
         }
         select("stage2-invalid")
         XCTAssertTrue(app.staticTexts["import-error"].waitForExistence(timeout: 5))
@@ -232,44 +342,69 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["backup-result"].waitForExistence(timeout: 5))
     }
     func testManualPlaceEditMoveAndRelaunch() {
-        let app = XCUIApplication(); app.launch()
-        app.tabBars.buttons["내 여행"].tap()
-        for _ in 0..<3 {
-            if app.buttons["newTripButton"].exists { break }
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+        let app = XCUIApplication()
+        app.launch()
+        let suffix = UUID().uuidString.prefix(6)
+        let name = "ScheduleQA-\(suffix)"
+        let place = "Tokyo place \(suffix)"
+        createTrip(named: name, in: app)
+        openManualPlaceEditor(named: place, in: app)
+        app.buttons["1일차"].tap()
+        let time = app.buttons["placeTime"]
+        let save = app.buttons["savePlace"]
+        for _ in 0..<8 {
+            if time.isHittable, time.frame.maxY < save.frame.minY { break }
+            scrollEditor(in: app)
         }
-        app.buttons["newTripButton"].tap()
-        let name = "ScheduleQA-\(Int(Date().timeIntervalSince1970))"
-        app.textFields["tripNameField"].tap(); app.textFields["tripNameField"].typeText(name)
-        app.buttons["saveTripButton"].tap()
-        XCTAssertTrue(app.buttons["openItinerary"].waitForExistence(timeout: 5))
-        app.buttons["openItinerary"].tap(); app.buttons["section-day-1"].tap()
-        app.buttons["addPlace"].tap()
-        app.textFields["placeName"].tap(); app.textFields["placeName"].typeText("Tokyo place")
-        app.textFields["placeTime"].tap(); app.textFields["placeTime"].typeText("24:00")
+        time.tap()
+        // The clock picker limits input to valid times. The default hour is 09.
+        let minutes = app.pickerWheels.element(boundBy: 1)
+        for _ in 0..<8 {
+            if minutes.exists, minutes.isHittable, minutes.frame.midY < save.frame.minY { break }
+            scrollEditor(in: app)
+        }
+        XCTAssertTrue(minutes.exists, app.debugDescription)
+        minutes.adjust(toPickerWheelValue: "30")
+        XCTAssertTrue(time.label.contains("09:30"))
         app.buttons["savePlace"].tap()
-        XCTAssertTrue(app.staticTexts["place-error"].waitForExistence(timeout: 3))
-        let time = app.textFields["placeTime"]; time.tap(); time.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "09:30")
+        XCTAssertTrue(app.buttons["일정에 추가"].waitForExistence(timeout: 5))
+        showTimeline(section: "section-day-1", in: app)
+        let row = timelineRow(named: place, in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        app.buttons["placeActions"].firstMatch.tap()
+        app.buttons["장소 편집"].tap()
+        let memo = memoField(in: app)
+        memo.tap()
+        memo.typeText("persisted memo")
         app.buttons["savePlace"].tap()
-        XCTAssertTrue(app.staticTexts["Tokyo place"].waitForExistence(timeout: 5))
-        app.buttons["placeActions"].firstMatch.tap(); app.buttons["장소 편집"].tap()
-        app.textFields["placeMemo"].tap(); app.textFields["placeMemo"].typeText("persisted memo")
-        app.buttons["savePlace"].tap()
-        app.buttons["placeActions"].firstMatch.tap(); app.buttons["다른 날짜로 이동"].tap(); app.buttons["itineraryMove-0"].tap()
+        app.buttons["placeActions"].firstMatch.tap()
+        app.buttons["다른 날짜로 이동"].tap()
+        let reserve = app.buttons["itineraryMove-0"]
+        revealExpenseControl(reserve, in: app)
+        reserve.tap()
         app.buttons["section-reserve"].tap()
-        XCTAssertTrue(app.staticTexts["persisted memo"].waitForExistence(timeout: 5))
-        app.buttons["placeActions"].firstMatch.tap(); app.buttons["itineraryDelete"].tap(); app.buttons["itineraryDeleteCancel"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("persisted memo"))
+        app.buttons["placeActions"].firstMatch.tap()
+        app.buttons["itineraryDelete"].tap()
+        app.buttons["itineraryDeleteCancel"].tap()
         app.buttons["itineraryActionsClose"].tap()
-        XCTAssertTrue(app.staticTexts["Tokyo place"].exists)
-        app.terminate(); app.launch()
-        app.buttons["openItinerary"].tap(); app.buttons["section-reserve"].tap()
-        XCTAssertTrue(app.staticTexts["Tokyo place"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["persisted memo"].exists)
-        XCTAssertTrue(app.staticTexts["09:30"].exists)
-        app.tabBars.buttons["더보기"].tap()
+        XCTAssertTrue(row.exists)
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["내 여행"].tap()
+        let tripCard = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+        revealExpenseControl(tripCard, in: app)
+        tripCard.tap()
+        showTimeline(section: "section-reserve", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("persisted memo"))
+        XCTAssertTrue(row.label.contains("09:30"))
+        openBackup(in: app)
         XCTAssertTrue(app.buttons["backupImport"].exists)
         XCTAssertEqual(app.webViews.count, 0)
     }
+
     func testKeyboardDismissButtonKeepsTextInMapAndForms() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -311,6 +446,7 @@ final class NativeTripUITests: XCTestCase {
 
         app.tabBars.buttons["예산·지출"].tap()
         app.buttons["addExpense"].tap()
+        XCTAssertTrue(app.navigationBars["지출 추가"].waitForExistence(timeout: 5), app.debugDescription)
         let amount = app.textFields["expenseAmount"]
         revealExpenseControl(amount, in: app)
         amount.tap()
@@ -356,7 +492,7 @@ final class NativeTripUITests: XCTestCase {
         savedRow.tap()
         app.buttons["savedBusinessDetails"].tap()
         XCTAssertTrue(app.staticTexts["businessDetailsUnlinked"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.links["businessMapsLink"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["businessMapsLink"].firstMatch.exists)
         app.navigationBars["장소 상세"].buttons["닫기"].tap()
         app.buttons["일정에 추가"].tap()
         let editorDetails = app.buttons["placeEditorBusinessDetails"]
@@ -375,7 +511,7 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(detailsShortcut.isHittable)
         detailsShortcut.tap()
         XCTAssertTrue(app.staticTexts["businessDetailsUnlinked"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.links["businessMapsLink"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["businessMapsLink"].firstMatch.exists)
         app.navigationBars["장소 상세"].buttons["닫기"].tap()
 
         let actions = app.buttons["placeActions"].firstMatch
@@ -421,7 +557,7 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         app.buttons["itineraryBusinessDetails"].tap()
         XCTAssertTrue(app.staticTexts["businessDetailsUnlinked"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.links["businessMapsLink"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["businessMapsLink"].firstMatch.exists)
         app.navigationBars["장소 상세"].buttons["닫기"].tap()
         actions.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5))
@@ -866,6 +1002,7 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(tripNameField.waitForExistence(timeout: 8))
         tripNameField.tap(); tripNameField.typeText("Expense QA \(Int(Date().timeIntervalSince1970))")
         app.buttons["saveTripButton"].tap()
+        XCTAssertTrue(app.buttons["tripManagementButton"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.tabBars.buttons["예산·지출"].waitForExistence(timeout: 8))
         app.tabBars.buttons["예산·지출"].tap()
 

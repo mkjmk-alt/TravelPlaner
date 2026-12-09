@@ -542,6 +542,7 @@ struct TravelMemoryView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: TripPlotTheme.cardRadius, style: .continuous))
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("memory-entry-card")
     }
 

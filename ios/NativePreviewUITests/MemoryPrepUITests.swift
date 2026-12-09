@@ -17,6 +17,7 @@ final class MemoryPrepUITests: XCTestCase {
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         nameField.tap(); nameField.typeText(name)
         app.buttons["saveTripButton"].tap()
+        XCTAssertTrue(app.buttons["tripManagementButton"].waitForExistence(timeout: 8))
         return name
     }
 
@@ -233,7 +234,7 @@ final class MemoryPrepUITests: XCTestCase {
         attachScreen("trip-backup", app: app)
         tapWhenVisible(app.buttons["backupImport"], in: app)
         let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "취소"])).firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), app.debugDescription)
         cancel.tap()
         XCTAssertTrue(app.buttons["backupImport"].waitForExistence(timeout: 5))
     }
