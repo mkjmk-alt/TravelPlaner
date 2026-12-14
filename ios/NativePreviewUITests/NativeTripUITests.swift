@@ -16,14 +16,25 @@ final class NativeTripUITests: XCTestCase {
         return app
     }
 
+    private func enterShareLink(_ value: String, in app: XCUIApplication) {
+        let field = app.textFields["sharedTripInput"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+        field.tap()
+        // The sharing sheet may still be settling when its first field appears.
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 2) {
+            field.tap()
+        }
+        field.typeText(value)
+        XCTAssertEqual(field.value as? String, value)
+        app.buttons["openSharedTrip"].tap()
+    }
+
     func testFixtureReadOnlyJoinAndReopen() throws {
         let app = try launchSharingFixture()
         app.tabBars.buttons["내 여행"].tap()
         app.buttons["sharedTrips"].tap()
-        let field = app.textFields["sharedTripInput"]
-        field.tap()
-        field.typeText("https://localhost:19471/?share=6d03c68a-ba53-4ddd-85f1-742508eea755")
-        app.buttons["openSharedTrip"].tap()
+        enterShareLink("https://localhost:19471/?share=6d03c68a-ba53-4ddd-85f1-742508eea755", in: app)
         XCTAssertTrue(app.staticTexts["Station"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["editTripButton"].exists)
         XCTAssertFalse(app.buttons["장소 추가"].exists)
@@ -40,10 +51,7 @@ final class NativeTripUITests: XCTestCase {
         let app = try launchSharingFixture()
         app.tabBars.buttons["내 여행"].tap()
         app.buttons["sharedTrips"].tap()
-        let field = app.textFields["sharedTripInput"]
-        field.tap()
-        field.typeText("9c1564e8-61aa-466d-a9b0-da4b7e28b918")
-        app.buttons["openSharedTrip"].tap()
+        enterShareLink("9c1564e8-61aa-466d-a9b0-da4b7e28b918", in: app)
         let station = app.buttons["Station"]
         XCTAssertTrue(station.waitForExistence(timeout: 10))
         station.tap()
@@ -122,6 +130,8 @@ final class NativeTripUITests: XCTestCase {
             _ = button.waitForNonExistence(timeout: 1)
         }
         XCTAssertFalse(systemDecline.exists || appDecline.exists, "Password save prompt still covers account actions")
+        let allowance = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "남은 도로 경로 17/20구간")).firstMatch
+        XCTAssertTrue(allowance.waitForExistence(timeout: 8))
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: remove)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 20), .completed)
         revealExpenseControl(remove, in: app)
@@ -261,14 +271,26 @@ final class NativeTripUITests: XCTestCase {
 
         let browser = app.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
         XCTAssertTrue(browser.waitForExistence(timeout: 8))
-        let cancel = browser.buttons.matching(NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])).firstMatch
-        // Files can hide Cancel when the restored folder title fills the bar.
-        // Its parent folder has room for the actual cancel button.
-        if !cancel.waitForExistence(timeout: 2), browser.buttons["BackButton"].exists {
-            browser.buttons["BackButton"].tap()
+        let labels = NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])
+        let cancel = browser.buttons.matching(labels).firstMatch
+        // iOS 27 can expose the Files cancel control outside the navigation bar.
+        let overlayCancel = app.otherElements.matching(NSPredicate(format: "label IN %@", ["취소", "Cancel"])).firstMatch
+        if cancel.waitForExistence(timeout: 2) {
+            cancel.tap()
+        } else if overlayCancel.exists && overlayCancel.isHittable {
+            overlayCancel.tap()
+        } else {
+            // A long folder title can hide Cancel. On iOS 27 the history buttons can
+            // replace Back, and the sheet can only be dismissed by dragging it down.
+            if browser.buttons["BackButton"].exists { browser.buttons["BackButton"].tap() }
+            if cancel.waitForExistence(timeout: 2) {
+                cancel.tap()
+            } else {
+                let start = browser.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
+                start.press(forDuration: 0.1, thenDragTo: end)
+            }
         }
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5), app.debugDescription)
-        cancel.tap()
         XCTAssertTrue(browser.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars["여행 백업"].isHittable)
         XCTAssertTrue(app.buttons["backupImport"].isHittable)

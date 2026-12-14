@@ -68,6 +68,11 @@ class Fixture(BaseHTTPRequestHandler):
                 return self.respond(401, {})
             self.server.signed_in = False
             return self.respond(204, None)
+        if path == "/api/road-routes" and method == "GET":
+            if not authorized:
+                return self.respond(401, {"code": "LOGIN_REQUIRED"})
+            return self.respond(200, {"plan": "free", "canTest": False, "limit": 20,
+                                      "remaining": 17, "resetsOn": "2027-01-01"})
         if path.startswith("/rest/v1/") and not authorized:
             return self.respond(401, {})
         if method == "GET" and path == "/rest/v1/user_state":
