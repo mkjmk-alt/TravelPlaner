@@ -3,6 +3,23 @@ import CoreFoundation
 import CryptoKit
 
 public enum TripBackup {
+    static let sharingFields = ["sharedId", "sharedManagementToken", "sharedSourceTripID", "shareMode", "localOnly"]
+
+    private static func containsLinkID(_ fields: [String: Any]) -> Bool {
+        guard let id = fields["id"] as? String, id.hasPrefix("shared-") else { return false }
+        let suffix = String(id.dropFirst("shared-".count))
+        return UUID(uuidString: suffix) != nil || suffix == (fields["sharedId"] as? String)
+    }
+
+    static func unlinkedFields(_ trip: TripDocument) -> [String: Any] {
+        var fields = trip.raw.filter { !sharingFields.contains($0.key) }
+        // Joined trip IDs contain the link code. Importers generate a private ID from the file.
+        if containsLinkID(trip.raw) {
+            fields.removeValue(forKey: "id")
+        }
+        return fields
+    }
+
     public static let maxBytes = 20 * 1024 * 1024
     public static func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     public static func filename(_ name: String) -> String {
@@ -19,7 +36,7 @@ public enum TripBackup {
         guard bytes.count <= maxBytes else { throw BackupError.tooLarge }; return bytes
     }
     public static func encode(_ trip: TripDocument) throws -> Data {
-        var raw = trip.raw; raw.removeValue(forKey: "sharedId"); raw.removeValue(forKey: "sharedManagementToken")
+        let raw = unlinkedFields(trip)
         return try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys, .prettyPrinted])
     }
     public static func decode(_ data: Data) throws -> ImportCandidate {
@@ -43,6 +60,8 @@ public enum TripBackup {
         }
         var warnings = [String]()
         func fill(_ key: String, _ value: Any) { if raw[key] == nil { raw[key] = value; warnings.append("\(key) 누락 항목 보완") } }
+        // Backups made by earlier releases can still contain the code after unlinking.
+        if containsLinkID(raw) { raw.removeValue(forKey: "id") }
         fill("id", "import-\(sourceHash)"); fill("country", "")
         fill("endDate", TripDate.string(TripDate.calendar.date(byAdding: .day, value: days.count - 1, to: start)!))
         fill("createdAt", raw["updatedAt"] ?? 0); fill("updatedAt", raw["createdAt"] ?? 0)
@@ -94,7 +113,7 @@ public enum TripBackup {
             days[i]["items"] = try normalizeItems(days[i]["items"], prefix: "day-\(i + 1)-item-")
         }
         raw["itinerary"] = days; raw["reserveItems"] = try normalizeItems(raw["reserveItems"], prefix: "reserve-")
-        for key in ["sharedId", "sharedManagementToken"] {
+        for key in sharingFields {
             if raw.removeValue(forKey: key) != nil { warnings.append("\(key) 공유 연결은 가져오지 않음") }
         }
         let trip = try TripDocument(data: JSONSerialization.data(withJSONObject: raw))

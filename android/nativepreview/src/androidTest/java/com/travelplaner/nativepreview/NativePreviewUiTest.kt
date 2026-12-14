@@ -1,7 +1,7 @@
 package com.travelplaner.nativepreview
 
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -18,8 +18,11 @@ class NativePreviewUiTest {
     @Test fun landscapeEditorCanScrollAndSave() {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         list(); compose.onNodeWithTag("trip-create").performClick(); waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement("LayoutQA-" + UUID.randomUUID().toString().take(6))
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick(); waitFor("trip-detail-title")
+        val tripName = "LayoutQA-" + UUID.randomUUID().toString().take(6)
+        compose.onNodeWithTag("trip-name").performClick().assertIsFocused()
+        compose.onNodeWithTag("trip-name").replaceField(tripName)
+        compose.onNodeWithTag("trip-name").assertTextContains(tripName)
+        compose.scrollAndSave("trip-save"); waitFor("trip-detail-title")
         compose.onNodeWithTag("openItinerary").performScrollTo().performClick(); waitFor("addPlace")
         compose.onNodeWithTag("addPlace").performClick(); waitFor("placeName")
         try {
@@ -40,11 +43,13 @@ class NativePreviewUiTest {
             compose.onNodeWithTag("backup-list").performScrollToNode(hasTestTag("backupImport"))
             compose.onNodeWithTag("backupImport").performClick()
             device.wait(Until.hasObject(By.pkg("com.google.android.documentsui")), 5000)
-            clickFresh(device, By.desc("Show roots"), 5_000, "System picker roots button must be visible")
-            device.waitForIdle()
-            // The recents grid has the same provider label behind the drawer.
-            clickTextParentFresh(device, "TripPlot Test Files", 10_000,
-                "Test provider must be visible in the roots drawer")
+            // After an import DocumentsUI usually reopens the last folder.
+            if (!device.wait(Until.hasObject(By.text(name)), 1_000)) {
+                clickFresh(device, By.desc("Show roots"), 5_000, "System picker roots button must be visible")
+                device.waitForIdle()
+                clickTextParentFresh(device, "TripPlot Test Files", 10_000,
+                    "Test provider must be visible in the roots drawer")
+            }
             val file = device.wait(Until.findObject(By.res("com.google.android.documentsui", "item_root")
                 .hasDescendant(By.res("android", "title").text(name))), 10_000)
             if (file == null) {
@@ -71,7 +76,11 @@ class NativePreviewUiTest {
         device.wait(Until.findObject(By.desc("Show roots")), 5000); device.pressBack()
         waitFor("backup-list"); compose.onNodeWithTag("import-preview").assertDoesNotExist()
         compose.onNodeWithTag("backup-list").performScrollToNode(hasText("내보낼 여행 선택"))
-        compose.onNodeWithText("내보낼 여행 선택").performClick(); compose.onAllNodesWithText("구형 여행").onFirst().performClick()
+        compose.onNodeWithText("내보낼 여행 선택").performClick()
+        compose.onNodeWithTag("backupQuery").performTextReplacement("없는 여행")
+        compose.onNodeWithText("검색 결과가 없습니다.").assertIsDisplayed()
+        compose.onNodeWithTag("backupQuery").performTextReplacement("2026-10-10")
+        compose.onAllNodesWithText("구형 여행").onFirst().performClick()
         compose.onNodeWithTag("backup-list").performScrollToNode(hasTestTag("backupExport"))
         compose.onNodeWithTag("backupExport").assertIsDisplayed().assertIsEnabled().performClick()
         // Advance Compose frames while async encoding emits the launch event.
@@ -97,8 +106,8 @@ class NativePreviewUiTest {
 
     @Test fun manualPlaceDraftMoveAndRecreate() {
         list(); compose.onNodeWithTag("trip-create").performClick(); waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement("ScheduleQA-" + UUID.randomUUID().toString().take(6))
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick(); waitFor("trip-detail-title")
+        compose.onNodeWithTag("trip-name").replaceField("ScheduleQA-" + UUID.randomUUID().toString().take(6))
+        compose.scrollAndSave("trip-save"); waitFor("trip-detail-title")
         compose.onNodeWithTag("openItinerary").performScrollTo().performClick(); waitFor("addPlace")
         compose.onNodeWithTag("section-day-1").performClick(); compose.onNodeWithTag("addPlace").performClick(); waitFor("placeName")
         compose.onNodeWithTag("placeName").performTextReplacement("Tokyo place")
@@ -156,22 +165,20 @@ class NativePreviewUiTest {
         val deadline = android.os.SystemClock.uptimeMillis() + timeout
         var stale = false
         while (android.os.SystemClock.uptimeMillis() < deadline) {
-            val label = device.wait(Until.findObject(By.text(title)),
-                (deadline - android.os.SystemClock.uptimeMillis()).coerceAtMost(1_000))
-            if (label != null) {
-                try {
-                    val bounds = label.visibleBounds
-                    // The title is a non-clickable child. Tap the provider
-                    // card's icon/row area above it so DocumentsUI receives
-                    // the click on Android 16's "other apps" layout.
-                    if (device.click(bounds.centerX(), (bounds.top - 70).coerceAtLeast(0))) {
-                        device.waitForIdle()
-                        return
-                    }
-                } catch (_: StaleObjectException) {
-                    stale = true
-                    device.waitForIdle()
+            // A second copy of the title can be visible in Recents behind the drawer.
+            try {
+                val labels = device.findObjects(By.text(title))
+                val label = labels.firstOrNull { it.resourceName == "android:id/title" } ?: labels.lastOrNull()
+                if (label == null) {
+                    android.os.SystemClock.sleep(100)
+                    continue
                 }
+                label.click()
+                device.waitForIdle()
+                if (!device.hasObject(By.text("Open from"))) return
+            } catch (_: StaleObjectException) {
+                stale = true
+                device.waitForIdle()
             }
         }
         throw AssertionError("$message${if (stale) " (system picker refreshed repeatedly)" else ""}")
@@ -200,11 +207,11 @@ class NativePreviewUiTest {
         val name = "UI 여행 " + UUID.randomUUID().toString().take(8)
         compose.onNodeWithTag("trip-create").performClick()
         waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement(name)
-        compose.onNodeWithTag("trip-country").performTextReplacement("일본")
-        compose.onNodeWithTag("trip-start").performScrollTo().performTextReplacement("2026-10-10")
-        compose.onNodeWithTag("trip-end").performScrollTo().performTextReplacement("2026-10-12")
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-name").replaceField(name)
+        compose.onNodeWithTag("trip-country").replaceField("일본")
+        compose.onNodeWithTag("trip-start").performScrollTo().replaceField("2026-10-10")
+        compose.onNodeWithTag("trip-end").performScrollTo().replaceField("2026-10-12")
+        compose.scrollAndSave("trip-save")
         waitFor("trip-detail-title")
         compose.onNodeWithTag("trip-detail-title").assertTextEquals(name)
         compose.onNodeWithText("3일").assertExists()
@@ -213,8 +220,8 @@ class NativePreviewUiTest {
         compose.onNodeWithTag("trip-detail-title").assertTextEquals(name)
         compose.onNodeWithTag("trip-edit").performScrollTo().performClick()
         waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement(name + " 수정")
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-name").replaceField(name + " 수정")
+        compose.scrollAndSave("trip-save")
         waitFor("trip-detail-title")
         compose.onNodeWithTag("trip-detail-title").assertTextEquals(name + " 수정")
         compose.activityRule.scenario.recreate()
@@ -226,8 +233,8 @@ class NativePreviewUiTest {
         list()
         compose.onNodeWithTag("trip-create").performClick()
         waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement("ExpenseQA-" + UUID.randomUUID().toString().take(6))
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-name").replaceField("ExpenseQA-" + UUID.randomUUID().toString().take(6))
+        compose.scrollAndSave("trip-save")
         waitFor("trip-detail-title")
         compose.onNodeWithTag("tab-expenses").performClick()
         waitFor("add-expense")
@@ -246,7 +253,7 @@ class NativePreviewUiTest {
         list()
         compose.onNodeWithTag("trip-create").performClick()
         waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement("보존할 작성 내용")
+        compose.onNodeWithTag("trip-name").replaceField("보존할 작성 내용")
         compose.onNodeWithTag("tab-map").performClick()
         compose.onNodeWithTag("placeSearch").assertExists()
         compose.onNodeWithTag("nativeMapUnavailable").assertExists()
@@ -261,8 +268,8 @@ class NativePreviewUiTest {
         compose.onNodeWithTag("trip-create").performClick()
         waitFor("trip-name")
         compose.onNodeWithTag("trip-name").assertTextContains("보존할 작성 내용")
-        compose.onNodeWithTag("trip-start").performScrollTo().performTextReplacement("2026-02-30")
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick()
+        compose.onNodeWithTag("trip-start").performScrollTo().replaceField("2026-02-30")
+        compose.scrollAndSave("trip-save")
         waitFor("form-error")
         compose.onNodeWithTag("trip-name").performScrollTo().assertTextContains("보존할 작성 내용")
         assertTrue(compose.onAllNodesWithTag("trip-detail-title").fetchSemanticsNodes().isEmpty())
@@ -273,8 +280,8 @@ class NativePreviewUiTest {
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         list()
         compose.onNodeWithTag("trip-create").performClick(); waitFor("trip-name")
-        compose.onNodeWithTag("trip-name").performTextReplacement("BackRouteQA-" + UUID.randomUUID().toString().take(6))
-        compose.onNodeWithTag("trip-save").performScrollTo().performClick(); waitFor("trip-detail-title")
+        compose.onNodeWithTag("trip-name").replaceField("BackRouteQA-" + UUID.randomUUID().toString().take(6))
+        compose.scrollAndSave("trip-save"); waitFor("trip-detail-title")
 
         compose.onNodeWithTag("trip-edit").performScrollTo().performClick(); waitFor("trip-name")
         device.pressBack(); waitFor("trip-detail-title")

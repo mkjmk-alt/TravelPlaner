@@ -43,7 +43,7 @@ class SavedPlaceRepositoryTest {
         for (version in listOf(1,2)) {
             val name="saved-migration-${UUID.randomUUID()}.db"; val c=candidate()
             migration.createDatabase(name,version).apply {
-                execSQL("INSERT INTO trips(id,json,updatedAt) VALUES(?,?,?)",arrayOf(c.trip.id,c.trip.toJson(),c.trip.updatedAt))
+                execSQL("INSERT INTO trips(id,json,updatedAt) VALUES(?,?,?)",arrayOf<Any>(c.trip.id,c.trip.toJson(),c.trip.updatedAt))
                 if(version==2) execSQL("INSERT INTO import_receipts(sourceHash,sourceBytes,targetID,previousTargetIDs,importedAt) VALUES(?,?,?,?,?)",arrayOf(c.sourceHash,c.sourceBytes,c.trip.id,"[\"old-target\"]",123L))
                 close()
             }

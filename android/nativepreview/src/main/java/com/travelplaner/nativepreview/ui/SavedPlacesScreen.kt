@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.travelplaner.nativepreview.domain.*
@@ -50,6 +51,7 @@ fun SavedPlacesScreen(model:TripViewModel,state:TripUiState,activeTripID:String,
 }
 @Composable
 fun SavedPlaceEditorScreen(model:TripViewModel,googlePlaceID:String?=null,onBack:()->Unit,onSaved:()->Unit,onContinue:((PlaceSelection,PlaceDraft)->Unit)?=null) {
+    val focus = LocalFocusManager.current
     var name by rememberSaveable { mutableStateOf("") }; var memo by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }; var emoji by rememberSaveable { mutableStateOf("📍") }
     var latitude by rememberSaveable { mutableStateOf("") }; var longitude by rememberSaveable { mutableStateOf("") }
@@ -72,7 +74,7 @@ fun SavedPlaceEditorScreen(model:TripViewModel,googlePlaceID:String?=null,onBack
         }
         error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
         Button(onClick={
-            if(!busy) { busy=true; scope.launch {
+            if(!busy) { focus.clearFocus(); busy=true; scope.launch {
                 try {
                     val reference=when {
                         googlePlaceID!=null -> PlaceReference.Google(googlePlaceID)

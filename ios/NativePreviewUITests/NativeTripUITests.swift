@@ -112,8 +112,12 @@ final class NativeTripUITests: XCTestCase {
         let systemDecline = springboard.buttons.matching(declineLabel).firstMatch
         let appDecline = app.sheets.buttons.matching(declineLabel).firstMatch
         for _ in 0..<4 {
+            let deadline = Date().addingTimeInterval(3)
+            while !systemDecline.exists && !appDecline.exists && Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
             let button = systemDecline.exists ? systemDecline : appDecline
-            guard button.waitForExistence(timeout: 2) else { break }
+            guard button.exists else { break }
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             _ = button.waitForNonExistence(timeout: 1)
         }
@@ -483,7 +487,9 @@ final class NativeTripUITests: XCTestCase {
         amount.tap()
         amount.typeText("1200")
         hideKeyboard()
-        XCTAssertEqual(amount.value as? String, "1,200")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "1,200"), object: amount
+        )], timeout: 4), .completed, "입력한 금액 확인: \(String(describing: amount.value))")
 
         app.buttons["expenseDay"].tap()
         app.buttons["expenseAddPreparationLabel"].tap()
@@ -1103,12 +1109,16 @@ final class NativeTripUITests: XCTestCase {
         let amount = app.textFields["expenseAmount"]
         revealExpenseControl(amount, in: app)
         amount.tap(); amount.typeText("1200")
-        XCTAssertEqual(amount.value as? String, "1,200")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "1,200"), object: amount
+        )], timeout: 4), .completed, "입력한 금액 확인: \(String(describing: amount.value))")
         app.buttons["expenseAmountClear"].tap()
         XCTAssertNotEqual(amount.value as? String, "1,200")
         amount.tap(); amount.typeText("1200")
         app.buttons["dismissKeyboard"].tap()
-        XCTAssertEqual(amount.value as? String, "1,200")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "1,200"), object: amount
+        )], timeout: 4), .completed, "입력한 금액 확인: \(String(describing: amount.value))")
 
         let participant = app.textFields["expenseParticipantName"]
         revealExpenseControl(participant, in: app, attempts: 12)

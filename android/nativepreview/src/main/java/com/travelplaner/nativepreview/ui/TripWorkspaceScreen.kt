@@ -1,10 +1,13 @@
 package com.travelplaner.nativepreview.ui
 
+import androidx.core.content.edit
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -39,11 +43,13 @@ fun TripWorkspaceScreen(trip:TripDocument,state:TripUiState,onBack:()->Unit,onEd
     val projection=TripMapProjection.make(trip,emptyList(),mapState.resolved)
     val references=TripMapProjection.googlePlaceIDs(trip,emptyList())
     val listState=rememberLazyListState()
+    var showDirections by rememberSaveable(trip.id, selected) { mutableStateOf(false) }
+    val directions = remember(projection.routes, selected) { projection.directionsForDay(selected) }
     var selectedMarker by remember { mutableStateOf<MapMarker?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     fun setRatio(value:Double) {
         ratio=SplitLayout.commit(value); if(ratio>0 && ratio<1) interior=ratio
-        prefs.edit().putFloat(key+"ratio",ratio.toFloat()).putFloat(key+"interior",interior.toFloat()).apply()
+        prefs.edit { putFloat(key+"ratio",ratio.toFloat()).putFloat(key+"interior",interior.toFloat()) }
     }
     fun section()=if(selected==0) ScheduleSection.Reserve else ScheduleSection.Day(selected)
     fun showMap(itemKey:ItemKey) {
@@ -59,20 +65,24 @@ fun TripWorkspaceScreen(trip:TripDocument,state:TripUiState,onBack:()->Unit,onEd
         }
     }
     LaunchedEffect(references) { map.resolveReferences(references) }
-    LaunchedEffect(selected) { prefs.edit().putInt(key+"day",selected).apply() }
+    LaunchedEffect(selected) { prefs.edit { putInt(key+"day",selected) } }
     LaunchedEffect(trip.id) {
         val token=prefs.getString(key+"scroll",null)
         val items=runCatching {TripSchedule.items(section(),trip)}.getOrDefault(emptyList())
         val index=items.indexOfFirst {runCatching {ItemKey.from(it.getValue("id")).token==token}.getOrDefault(false)}
         if(index>=0) listState.scrollToItem(index+1)
         snapshotFlow {listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String}.distinctUntilChanged().collect { token ->
-            if(token!=null) prefs.edit().putString(key+"scroll",token).apply()
+            if(token!=null) prefs.edit { putString(key+"scroll",token) }
         }
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.heightIn(min=44.dp)) {
             TextButton(onClick=onBack,modifier=Modifier.testTag("trip-back")) {Text("뒤로")}
             Text("일정·지도",style=MaterialTheme.typography.titleLarge,modifier=Modifier.padding(8.dp))
+            Spacer(Modifier.weight(1f))
+            if (directions.isNotEmpty()) {
+                TextButton(onClick = { showDirections = true }) { Text("길찾기") }
+            }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val horizontal=SplitLayout.isHorizontal(maxWidth.value.toDouble(),maxHeight.value.toDouble())
@@ -90,7 +100,7 @@ fun TripWorkspaceScreen(trip:TripDocument,state:TripUiState,onBack:()->Unit,onEd
                             if(index>=0) listState.scrollToItem(index+1)
                         }
                     },modifier=Modifier.fillMaxWidth().weight(1f),initialCamera=MapCameraSnapshot.from(cameraValues),onCameraIdle={camera ->
-                        cameraValues=camera.values;prefs.edit().putString(key+"camera",camera.values.joinToString(",")).apply()
+                        cameraValues=camera.values;prefs.edit { putString(key+"camera",camera.values.joinToString(",")) }
                     })
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                         TextButton(onClick={map.fit(projection.markers.map {it.coordinate})}) {Text("전체 장소 보기",style=MaterialTheme.typography.labelSmall)}
@@ -114,7 +124,7 @@ fun TripWorkspaceScreen(trip:TripDocument,state:TripUiState,onBack:()->Unit,onEd
                         }
                     },contentAlignment=androidx.compose.ui.Alignment.Center) {Icon(Icons.Outlined.DragHandle,null)}
                     IconButton(onClick={setRatio(SplitLayout.restore(interior))},modifier=Modifier.size(44.dp).testTag("splitRestore")) {Icon(Icons.Outlined.Splitscreen,"분할 복원")}
-                    IconButton(onClick={setRatio(0.0)},modifier=Modifier.size(44.dp).testTag("splitListFull")) {Icon(Icons.Outlined.List,"일정 전체 화면")}
+                    IconButton(onClick={setRatio(0.0)},modifier=Modifier.size(44.dp).testTag("splitListFull")) {Icon(Icons.AutoMirrored.Outlined.List,"일정 전체 화면")}
                 }
                 Surface {
                     if(horizontal) Column(Modifier.fillMaxHeight(),verticalArrangement=Arrangement.Center) {controls()}
@@ -134,8 +144,47 @@ fun TripWorkspaceScreen(trip:TripDocument,state:TripUiState,onBack:()->Unit,onEd
             }
         }
     }
+    if (showDirections) DirectionsDialog(selected, directions) { showDirections = false }
     selectedMarker?.let {marker -> AlertDialog(onDismissRequest={selectedMarker=null},title={Text(marker.label)},text={Text("일정의 순서는 바뀌지 않습니다.")},
         confirmButton={TextButton(onClick={marker.itemKey?.let(::showMap);selectedMarker=null}) {Text("지도에서 보기")}},
         dismissButton={TextButton(onClick={marker.itemKey?.let {saveItem(section(),it)};selectedMarker=null}) {Text("저장 장소에 추가")}}) }
     notice?.let {AlertDialog(onDismissRequest={notice=null},text={Text(it)},confirmButton={TextButton(onClick={notice=null}) {Text("확인")}})}
+}
+
+@Composable
+private fun DirectionsDialog(day: Int, directions: List<TripDirections>, onDismiss: () -> Unit) {
+    val handler = LocalUriHandler.current
+    var walking by rememberSaveable { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${day}일차 길찾기") },
+        text = {
+            Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = walking, onClick = { walking = true }, label = { Text("도보") })
+                    FilterChip(selected = !walking, onClick = { walking = false }, label = { Text("자동차") })
+                }
+                if (failed) Text("지도 링크를 열지 못했어요.", color = MaterialTheme.colorScheme.error)
+                LazyColumn {
+                    items(directions.size) { index ->
+                        val leg = directions[index]
+                        TextButton(
+                            onClick = {
+                                failed = runCatching { handler.openUri(leg.link(walking)) }.isFailure
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(leg.origin.label + " → " + leg.destination.label)
+                                Text(if (leg.domestic) "카카오맵에서 열기" else "Google 지도에서 열기",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } }
+    )
 }

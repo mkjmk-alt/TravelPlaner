@@ -1,6 +1,8 @@
 package com.travelplaner.nativepreview.ui
 
+import android.content.res.Configuration
 import android.net.Uri
+import androidx.core.content.edit
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -24,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -81,7 +85,7 @@ fun TripPlotApp(model: TripViewModel, backupModel: TripBackupViewModel, lastLoca
         val context=LocalContext.current
         val workspacePreferences=remember(context) { context.getSharedPreferences("native.workspace",android.content.Context.MODE_PRIVATE) }
         var activeTripID by rememberSaveable { mutableStateOf(workspacePreferences.getString("activeTrip","") ?: "") }
-        fun selectActiveTrip(id:String) { activeTripID=id; workspacePreferences.edit().putString("activeTrip",id).apply() }
+        fun selectActiveTrip(id:String) { activeTripID=id; workspacePreferences.edit { putString("activeTrip",id) } }
         val nav = rememberNavController()
         val entry by nav.currentBackStackEntryAsState()
         var restored by rememberSaveable { mutableStateOf(false) }
@@ -117,7 +121,12 @@ fun TripPlotApp(model: TripViewModel, backupModel: TripBackupViewModel, lastLoca
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                val compact = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                    WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                NavigationBar(
+                    modifier = if (compact) Modifier.height(52.dp) else Modifier,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
+                ) {
                     tabs.forEach { tab ->
                         val selected = entry?.destination?.hierarchy?.any { it.route == tab.route } == true
                         NavigationBarItem(
@@ -130,8 +139,8 @@ fun TripPlotApp(model: TripViewModel, backupModel: TripBackupViewModel, lastLoca
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label, maxLines = 1) },
+                            icon = { Icon(tab.icon, contentDescription = if (compact) tab.label else null) },
+                            label = if (compact) null else { { Text(tab.label, maxLines = 1) } },
                             modifier = Modifier.testTag("tab-" + tab.tag),
                         )
                     }
@@ -168,7 +177,7 @@ fun TripPlotApp(model: TripViewModel, backupModel: TripBackupViewModel, lastLoca
                         val trip = state.trips.find { it.id == id }
                         if (trip != null) TripWorkspaceScreen(trip, state, { nav.popBackStack() }, { section, key ->
                             nav.navigate("trips/place/" + Uri.encode(trip.id) + "/" + section.token + "/" + Uri.encode(key?.token ?: "new"))
-                        }, { model.applySchedule(trip.id, it) }, {selection,draft,operation -> model.saveFavorite(selection,draft,operation); Unit})
+                        }, { model.applySchedule(trip.id, it) }, {selection,draft,operation -> model.saveFavorite(selection,draft,operation)})
                         else MissingTrip { nav.popBackStack("trips/list", false) }
                     }
                     composable("trips/place/{id}/{section}/{item}", arguments = listOf(navArgument("id") { type = NavType.StringType }, navArgument("section") { type = NavType.IntType }, navArgument("item") { type = NavType.StringType })) { form ->
@@ -422,8 +431,8 @@ private fun MoreScreen(activeTripID: String, onMemory: () -> Unit, onPrep: () ->
         Button(onClick = onBackup, modifier = Modifier.fillMaxWidth().testTag("backupImport")) { Text("여행 백업 가져오기·내보내기") }
         InfoPanel(Icons.Outlined.PhoneAndroid, "이 기기에만 저장돼요", "로그인과 인터넷 연결 없이 여행을 만들고 수정할 수 있어요. 저장한 여행은 앱을 다시 열어도 남아 있어요.")
         InfoPanel(Icons.Outlined.CloudOff, "동기화는 아직 연결되지 않았어요", "기존 웹·앱의 여행은 자동으로 가져오지 않아요. 이 미리보기의 여행도 다른 기기나 계정으로 전송되지 않아요.")
-        InfoPanel(Icons.Outlined.Construction, "네이티브 기능을 연결하고 있어요", "저장 장소와 지도·일정 자유 분할을 사용할 수 있어요. 실제 지도·검색에는 별도 네이티브 지도 키가 필요합니다. 지출·정산과 계정 동기화는 후속 단계입니다.")
-        Text("여행 JSON 백업에는 전역 저장 장소가 포함되지 않습니다. 새 Google 검색 장소는 직접 입력한 이름과 장소 ID만 보관하며, 현재 웹에서는 해당 위치의 자동 복원을 지원하지 않습니다.",style=MaterialTheme.typography.bodySmall)
+        InfoPanel(Icons.Outlined.Map, "일정과 길찾기", "지출·정산과 장소 저장을 사용할 수 있어요. 일정에서 좌표가 있는 두 장소가 이어지면 길찾기를 눌러 국내는 카카오맵, 해외는 Google 지도에서 열 수 있어요.")
+        Text("여행 JSON 백업에는 전역 저장 장소가 포함되지 않습니다. 새 Google 검색 장소는 직접 입력한 이름과 장소 ID만 보관하며, 웹에서 장소 ID로 지도 위치를 다시 조회합니다.",style=MaterialTheme.typography.bodySmall)
         TextButton(onClick={uriHandler.openUri("https://travelplaner-545.pages.dev/privacy.html")}) {Text("개인정보처리방침")}
         TextButton(onClick={uriHandler.openUri("https://travelplaner-545.pages.dev/terms.html")}) {Text("이용약관")}
         InfoPanel(Icons.Outlined.Info, "미리보기 데이터를 보관하려면", "앱을 삭제하거나 앱 데이터를 지우면 저장한 여행도 사라져요. 중요한 원본 여행 정보는 별도로 보관해 주세요.")

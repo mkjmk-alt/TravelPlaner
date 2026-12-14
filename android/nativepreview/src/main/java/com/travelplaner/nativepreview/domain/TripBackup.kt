@@ -23,7 +23,23 @@ object TripBackup {
         require(output.size() <= maxBytes) { "백업은 최대 20 MiB까지 가져올 수 있어요. 데이터를 변경하지 않았어요." }
         return output.toByteArray()
     }
-    fun encode(trip: TripDocument): ByteArray = JsonObject(trip.json - "sharedId" - "sharedManagementToken").toString().encodeToByteArray()
+    private val sharingFields = setOf("sharedId", "sharedManagementToken", "sharedSourceTripID", "shareMode", "localOnly")
+    private val sharedID = Regex("shared-[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}")
+
+    private fun removeLinkID(fields: MutableMap<String, JsonElement>) {
+        val id = (fields["id"] as? JsonPrimitive)?.contentOrNull ?: return
+        val shareId = (fields["sharedId"] as? JsonPrimitive)?.contentOrNull
+        if (sharedID.matches(id) || (shareId != null && id == "shared-$shareId")) fields.remove("id")
+    }
+
+    internal fun unlinkedFields(trip: TripDocument): JsonObject {
+        val fields = trip.json.toMutableMap()
+        removeLinkID(fields)
+        fields.keys.removeAll(sharingFields)
+        return JsonObject(fields)
+    }
+
+    fun encode(trip: TripDocument): ByteArray = unlinkedFields(trip).toString().encodeToByteArray()
     fun decode(bytes: ByteArray): ImportCandidate {
         require(bytes.size <= maxBytes) { "백업은 최대 20 MiB까지 가져올 수 있어요. 데이터를 변경하지 않았어요." }
         val hash = hash(bytes)
@@ -43,6 +59,7 @@ object TripBackup {
         require(days.size in 1..100) { "일정은 1~100일이어야 해요." }
         val warnings = mutableListOf<String>()
         fun fill(key: String, value: JsonElement) { if (key !in raw) { raw[key] = value; warnings.add("$key 누락 항목 보완") } }
+        removeLinkID(raw)
         fill("id", JsonPrimitive("import-$hash")); fill("country", JsonPrimitive(""))
         val startDate = try { LocalDate.parse(start) } catch (_: java.time.DateTimeException) { throw IllegalArgumentException("올바른 시작일을 확인해주세요.") }
         fill("endDate", JsonPrimitive(startDate.plusDays(days.size - 1L).toString()))
@@ -90,7 +107,7 @@ object TripBackup {
             day["items"] = normalizeItems(day["items"], "day-${index + 1}-item-"); days[index] = JsonObject(day)
         }
         raw["itinerary"] = JsonArray(days); raw["reserveItems"] = normalizeItems(raw["reserveItems"], "reserve-")
-        listOf("sharedId", "sharedManagementToken").forEach { if (raw.remove(it) != null) warnings.add("$it 공유 연결은 가져오지 않음") }
+        sharingFields.forEach { if (raw.remove(it) != null) warnings.add("$it 공유 연결은 가져오지 않음") }
         return ImportCandidate(hash, bytes, TripDocument.parse(JsonObject(raw).toString()), warnings.toList())
     }
 }

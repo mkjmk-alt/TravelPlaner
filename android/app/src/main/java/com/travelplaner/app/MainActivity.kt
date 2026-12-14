@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -22,6 +23,7 @@ import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.GeolocationPermissions
 import android.webkit.MimeTypeMap
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -132,7 +134,9 @@ class MainActivity : ComponentActivity() {
             ?.takeIf(AppConfig::isAuthenticationCallback)
             ?.let(AppConfig::deepLinkToWebUrl)
             ?: AppConfig.WEB_BASE_URL
-        if (savedInstanceState == null) webView.loadUrl(initialUrl) else webView.restoreState(savedInstanceState)
+        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
+            webView.loadUrl(initialUrl)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -163,6 +167,9 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    // TripPlot requires JavaScript. Release builds load only our HTTPS origin, with
+    // file access disabled, external navigation delegated and an origin-bound bridge.
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -170,7 +177,7 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(Color.WHITE)
             cookieManager.setAcceptThirdPartyCookies(this, true)
             settings.apply {
-                javaScriptEnabled = true
+                javaScriptEnabled = BuildConfig.DEBUG || AppConfig.WEB_BASE_URL.toUri().scheme == "https"
                 domStorageEnabled = true
                 allowFileAccess = false
                 allowContentAccess = true
@@ -208,7 +215,7 @@ class MainActivity : ComponentActivity() {
             "openAuth" -> {
                 val authUri = payload.optString("url")
                     .takeIf(String::isNotBlank)
-                    ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    ?.let { runCatching { it.toUri() }.getOrNull() }
                 if (authUri != null && AppConfig.isAllowedAuthenticationUrl(authUri)) {
                     openExternal(authUri)
                 }
@@ -232,20 +239,45 @@ class MainActivity : ComponentActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = handleNavigation(request.url)
 
         @Deprecated("Deprecated in Android")
-        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = handleNavigation(Uri.parse(url))
+        override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = handleNavigation(url.toUri())
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (view !== webView) return true
+            val parent = view.parent as? ViewGroup ?: return false
+            val position = parent.indexOfChild(view)
+            val params = view.layoutParams
+            parent.removeView(view)
+            fileChooserCallback = null
+            geolocationCallback = null
+            geolocationOrigin = null
+            view.destroy()
+            webView = createWebView()
+            parent.addView(webView, position, params)
+            // Let the user retry. An automatic reload can repeatedly crash the renderer.
+            progressBar.visibility = View.GONE
+            offlineTitle.text = getString(R.string.renderer_stopped)
+            offlineMessage.text = getString(R.string.renderer_retry)
+            offlineView.visibility = View.VISIBLE
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            if (view === webView) offlineView.visibility = View.GONE
+        }
 
         override fun onPageFinished(view: WebView, url: String) {
             super.onPageFinished(view, url)
+            if (view !== webView) return
             CookieManager.getInstance().flush()
             progressBar.visibility = View.GONE
-            offlineView.visibility = View.GONE
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             super.onReceivedError(view, request, error)
-                if (request.isForMainFrame) {
-                    progressBar.visibility = View.GONE
-                    showLoadError()
+            if (view === webView && request.isForMainFrame) {
+                progressBar.visibility = View.GONE
+                showLoadError()
             }
         }
     }
@@ -257,7 +289,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
-            val originUri = runCatching { Uri.parse(origin) }.getOrNull()
+            val originUri = runCatching { origin.toUri() }.getOrNull()
             if (originUri == null || !AppConfig.isInternalWebUrl(originUri)) {
                 callback.invoke(origin, false, false)
                 return
@@ -311,7 +343,7 @@ class MainActivity : ComponentActivity() {
             contentLength: Long
         ) {
             try {
-                val downloadUri = Uri.parse(url)
+                val downloadUri = url.toUri()
                 if (!AppConfig.isInternalWebUrl(downloadUri)) {
                     openExternal(downloadUri)
                     return
@@ -337,7 +369,7 @@ class MainActivity : ComponentActivity() {
 
     private fun enqueueWebDownload(download: WebDownload) {
         try {
-            val request = DownloadManager.Request(Uri.parse(download.url)).apply {
+            val request = DownloadManager.Request(download.url.toUri()).apply {
                 if (download.mimeType.isNotBlank()) setMimeType(download.mimeType)
                 addRequestHeader("Cookie", CookieManager.getInstance().getCookie(download.url).orEmpty())
                 addRequestHeader("User-Agent", download.userAgent)
@@ -375,6 +407,10 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(Color.WHITE)
             visibility = View.GONE
         }
+        layout.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.app_icon)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(64), dp(64)).apply { bottomMargin = dp(16) })
         layout.addView(TextView(this).apply {
             offlineTitle = this
             text = getString(R.string.offline_title)
@@ -394,7 +430,11 @@ class MainActivity : ComponentActivity() {
             text = getString(R.string.retry)
             setOnClickListener {
                 offlineView.visibility = View.GONE
-                webView.reload()
+                if (webView.url.isNullOrBlank() || webView.url == "about:blank") {
+                    webView.loadUrl(AppConfig.WEB_BASE_URL)
+                } else {
+                    webView.reload()
+                }
             }
         })
         return layout

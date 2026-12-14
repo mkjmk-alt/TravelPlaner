@@ -1,5 +1,6 @@
 package com.travelplaner.nativepreview
 
+import androidx.core.content.edit
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,7 +32,7 @@ class MainActivity : ComponentActivity() {
         val lastLocation = preferences.getString("location", "trips/list") ?: "trips/list"
         setContent {
             TripPlotApp(model, backupModel, lastLocation) { location ->
-                preferences.edit().putString("location", location).apply()
+                preferences.edit { putString("location", location) }
             }
         }
     }

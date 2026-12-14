@@ -20,7 +20,7 @@ import kotlinx.coroutines.delay
 fun nativeMapsKey(context:Context):String? = MapConfiguration.key(
     context.packageManager.getApplicationInfo(context.packageName,PackageManager.GET_META_DATA).metaData?.getString("com.google.android.geo.API_KEY"))
 @Composable
-fun NativeMapPane(projection:MapProjection,command:CameraCommand?,active:Boolean=true,onSelect:(MapMarker)->Unit={},modifier:Modifier=Modifier,initialCamera:MapCameraSnapshot?=null,onCameraIdle:(MapCameraSnapshot)->Unit={}) {
+fun NativeMapPane(projection:MapProjection,command:CameraCommand?,modifier:Modifier=Modifier,active:Boolean=true,onSelect:(MapMarker)->Unit={},initialCamera:MapCameraSnapshot?=null,onCameraIdle:(MapCameraSnapshot)->Unit={}) {
     val context=LocalContext.current
     val key=remember(context) { nativeMapsKey(context) }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()

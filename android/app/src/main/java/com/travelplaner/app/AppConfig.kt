@@ -1,6 +1,7 @@
 package com.travelplaner.app
 
 import android.net.Uri
+import androidx.core.net.toUri
 
 object AppConfig {
     val WEB_BASE_URL: String = BuildConfig.WEB_BASE_URL
@@ -14,7 +15,7 @@ object AppConfig {
     private val externalSchemes = setOf("tel", "mailto", "sms", "geo", "market")
 
     fun isInternalWebUrl(uri: Uri): Boolean {
-        val configured = Uri.parse(WEB_BASE_URL)
+        val configured = WEB_BASE_URL.toUri()
         val configuredPort = configured.port.takeUnless { it == -1 } ?: defaultPort(configured.scheme)
         val actualPort = uri.port.takeUnless { it == -1 } ?: defaultPort(uri.scheme)
         return uri.scheme?.lowercase() == configured.scheme?.lowercase() &&

@@ -6,6 +6,7 @@
     <application
         android:name=".NativePreviewApplication"
         android:allowBackup="false"
+        android:fullBackupContent="false"
         android:usesCleartextTraffic="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
@@ -13,6 +14,8 @@
         android:label="TripPlot Native"
         android:supportsRtl="true"
         android:theme="@style/Theme.TripPlotNative">
+        <!-- Older Play services Maps modules still load org.apache.http.ProtocolVersion. -->
+        <uses-library android:name="org.apache.http.legacy" android:required="false" />
         <meta-data android:name="com.google.android.geo.API_KEY" android:value="${nativeMapsApiKey}" />
         <activity
             android:name=".MainActivity"

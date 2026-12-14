@@ -2,12 +2,10 @@ import Foundation
 
 public enum MemoryBackup {
     public static func encode(_ trip: TripDocument, attachments: [[String: Any]] = [], imageResolver: (String) throws -> Data?) throws -> Data {
-        var raw = trip.raw
+        var raw = TripBackup.unlinkedFields(trip)
         raw.removeValue(forKey: "reservationAttachments")
         if !attachments.isEmpty { raw["reservationAttachments"] = attachments }
         raw.removeValue(forKey: "localOnly")
-        raw.removeValue(forKey: "sharedId")
-        raw.removeValue(forKey: "sharedManagementToken")
         if let entries = raw["journalEntries"] as? [[String: Any]] {
             raw["journalEntries"] = try entries.map { entry in
                 var copy = entry

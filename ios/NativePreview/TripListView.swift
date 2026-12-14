@@ -239,7 +239,7 @@ private struct TripHomeListCard: View {
                         .padding(.vertical, 4)
                         .background(featured ? .white.opacity(0.18) : TripPlotRootTab.trips.selectedSurface, in: Capsule())
                 }
-                Text(trip.name)
+                Text(trip.displayTitle)
                     .font(featured ? .title3.bold() : .headline)
                     .foregroundStyle(titleColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -379,9 +379,9 @@ private struct TripHomeMapSection: View {
                                 clearMapSelection()
                             } label: {
                                 if trip.id == mapContent.trip?.id {
-                                    Label(trip.name, systemImage: "checkmark")
+                                    Label(trip.displayTitle, systemImage: "checkmark")
                                 } else {
-                                    Text(trip.name)
+                                    Text(trip.displayTitle)
                                 }
                             }
                         }
@@ -576,7 +576,7 @@ struct TripDetailView: View {
                     .padding(TripPlotTheme.pageInset)
                     .frame(maxWidth: .infinity)
                 }
-                .navigationTitle(trip.name).navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(trip.displayTitle).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("편집") { editing = true }.accessibilityIdentifier("editTripButton") }
                 .sheet(isPresented: $editing) { TripEditorView(original: trip) { _ in } }
             } else {

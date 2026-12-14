@@ -5,7 +5,7 @@ import kotlinx.serialization.json.*
 object MemoryBackup {
     fun encode(trip: TripDocument, imageResolver: (String) -> ByteArray?): ByteArray {
         val root = buildJsonObject {
-            trip.json.forEach { (key, value) -> if (key != "sharedId" && key != "sharedManagementToken") put(key, value) }
+            TripBackup.unlinkedFields(trip).forEach { (key, value) -> put(key, value) }
             val entries = trip.json["journalEntries"]?.jsonArray
             if (entries != null) {
                 put("journalEntries", JsonArray(entries.map { element ->

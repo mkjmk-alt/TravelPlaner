@@ -29,6 +29,17 @@ unset upload_secret
 
 출력 AAB는 `android/app/build/outputs/bundle/release/app-release.aab`입니다. 매 빌드 후 SHA-256을 새로 기록합니다.
 
+## TripPlot Native 서명과 지도 확인
+
+네이티브 미리보기의 패키지 이름은 `com.travelplaner.app.nativepreview`입니다. 기존 WebView 앱은 `com.travelplaner.app`을 사용합니다.
+
+1. Android SDK Platform 37.2와 JDK 17 도구 모음을 설치합니다. 이 프로젝트는 Gradle을 JDK 21에서 실행하고 컴파일에 JDK 17을 사용해 검증했습니다.
+2. `android/native-maps.properties` 또는 환경 변수에 Android 전용 `TRIPPLOT_MAPS_API_KEY`를 설정합니다. 키를 Git에 추가하지 마세요.
+3. 위 명령에서 Gradle 실행 줄을 `./gradlew :nativepreview:assembleRelease :nativepreview:bundleRelease :nativepreview:lintRelease`로 교체합니다. 키 파일이 다른 작업 폴더에 있으면 `TRAVELPLANER_ANDROID_STORE_FILE`에 해당 파일의 절대 경로를 지정합니다.
+4. Android SDK의 `apksigner verify --print-certs nativepreview/build/outputs/apk/release/nativepreview-release.apk`로 서명자를 확인합니다. AAB 경로는 `nativepreview/build/outputs/bundle/release/nativepreview-release.aab`입니다.
+5. [Google Cloud의 Android 앱 제한](https://developers.google.com/maps/api-security-best-practices)에 같은 패키지 이름과 각 서명 인증서의 SHA-1을 쌍으로 등록합니다. 직접 설치하는 APK와 Play에서 받는 앱은 서명자가 다를 수 있습니다. Play 배포 전에는 Play Console의 앱 서명 인증서도 확인하세요.
+6. 서명한 APK에서 지도 탭을 열어 지도가 표시되고 앱이 계속 실행되는지 확인합니다. 키를 비워 두고 수행하는 자동화 검사는 실제 지도 인증을 검증하지 않습니다.
+
 ## 반드시 완료할 백업
 
 1. `travelplaner-upload.jks`를 암호화된 외장 저장소나 신뢰할 수 있는 비밀 저장소에 별도 보관합니다.

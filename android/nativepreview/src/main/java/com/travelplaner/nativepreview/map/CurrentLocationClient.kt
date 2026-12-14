@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.os.Bundle
+import androidx.core.location.LocationListenerCompat
 import android.os.Looper
 import com.travelplaner.nativepreview.domain.Coordinate
 import kotlinx.coroutines.*
@@ -34,11 +34,8 @@ class CurrentLocationClient(private val context:Context,private val requestPermi
             withTimeoutOrNull(10000) {
                 suspendCancellableCoroutine { continuation ->
                     pending=continuation
-                    val callback=object:LocationListener {
+                    val callback=object:LocationListenerCompat {
                         override fun onLocationChanged(location:Location) { valid(location)?.let { finish(it) } }
-                        override fun onProviderDisabled(provider:String) {}
-                        override fun onProviderEnabled(provider:String) {}
-                        @Deprecated("Platform callback") override fun onStatusChanged(provider:String?,status:Int,extras:Bundle?) {}
                     }
                     listener=callback
                     continuation.invokeOnCancellation { stop() }

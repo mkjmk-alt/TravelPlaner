@@ -3,7 +3,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -59,7 +58,9 @@ val releaseStoreFile = releaseStoreFileValue?.let(rootProject::file)
 
 android {
     namespace = "com.travelplaner.app"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     buildFeatures {
         buildConfig = true
@@ -68,7 +69,7 @@ android {
     defaultConfig {
         applicationId = "com.travelplaner.app"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1.0.0"
     }
@@ -110,11 +111,12 @@ kotlin {
 }
 
 dependencies {
-    implementation("androidx.activity:activity-ktx:1.11.0")
-    implementation("androidx.webkit:webkit:1.17.0")
+    implementation("androidx.activity:activity-ktx:1.13.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.webkit:webkit:1.18.0")
 }
 
-val verifyReleaseSigning by tasks.registering {
+val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
     group = "verification"
     description = "Verifies that the Google Play upload signing credentials are complete."
 

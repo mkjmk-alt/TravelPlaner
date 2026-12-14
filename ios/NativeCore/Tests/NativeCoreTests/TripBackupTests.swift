@@ -2,6 +2,38 @@ import XCTest
 @testable import NativeCore
 
 final class TripBackupTests: XCTestCase {
+    func testCollaborativeCopyHasDistinctTitleAndExportsWithoutLinkCode() throws {
+        let base = try TripBackup.decode(contractBytes("trip.json")).trip
+        var raw = base.raw
+        raw["id"] = "shared-code"
+        raw["sharedId"] = "code"
+        raw["shareMode"] = "collaborative"
+        raw["sharedSourceTripID"] = base.id
+        raw["sharedManagementToken"] = "private"
+        let trip = TripDocument(raw: raw)
+        XCTAssertEqual(trip.displayTitle, "공동 편집본 · " + base.name)
+        XCTAssertEqual(base.displayTitle, base.name)
+        let media = try MemoryBackup.encode(trip) { _ in nil }
+        for data in [try TripBackup.encode(trip), media] {
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertNil(fields["id"])
+            for field in TripBackup.sharingFields { XCTAssertNil(fields[field]) }
+            let restored = try TripBackup.decode(data).trip
+            XCTAssertFalse(restored.isCollaborativeCopy)
+            XCTAssertTrue(restored.id.hasPrefix("import-"))
+        }
+        XCTAssertEqual(trip.id, "shared-code")
+    }
+
+    func testOldUnlinkedBackupDoesNotRestoreTheLinkCode() throws {
+        var fields = try TripBackup.decode(contractBytes("trip.json")).trip.raw
+        fields["id"] = "shared-11111111-2222-4333-8444-555555555555"
+        fields["localOnly"] = true
+        let restored = try TripBackup.decode(JSONSerialization.data(withJSONObject: fields)).trip
+        XCTAssertTrue(restored.id.hasPrefix("import-"))
+        XCTAssertNil(restored.raw["localOnly"])
+    }
+
     func testDisplayNameFillsMissingOrBlankItemNamesAndPreservesFields() throws {
         let fallback = "별칭"
         let item: [String: Any] = ["displayName": fallback, "googlePlaceId": "g", "extra": ["nested": true]]

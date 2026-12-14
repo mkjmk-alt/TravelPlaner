@@ -107,7 +107,7 @@ struct TripBackupView: View {
                     HStack {
                         Text("대상 여행")
                         Spacer()
-                        Text(exportTrip?.name ?? "여행 선택")
+                        Text(exportTrip?.displayTitle ?? "여행 선택")
                             .foregroundStyle(TripPlotTheme.secondaryText)
                             .lineLimit(2)
                         Image(systemName: "chevron.right").font(.caption)
@@ -120,7 +120,7 @@ struct TripBackupView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("대상 여행")
-                .accessibilityValue(exportTrip?.name ?? "여행 선택")
+                .accessibilityValue(exportTrip?.displayTitle ?? "여행 선택")
                 .accessibilityIdentifier("backupTripSelection")
                 .disabled(busy || store.trips.isEmpty)
                 Button("JSON 파일로 내보내기", systemImage: "doc.badge.arrow.up", action: exportSelectedTrip)
@@ -131,7 +131,7 @@ struct TripBackupView: View {
                 DisclosureGroup("백업에 포함되는 정보") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("앨범 사진과 예약 첨부 파일을 포함해 여행 한 건을 백업해요. 저장 장소 전체, 계정 정보, 공유 연결과 관리 권한은 제외돼요.")
-                        Text("새 Google 검색 장소의 경우 직접 입력한 이름·메모와 장소 ID를 저장해요. 웹에서 가져올 때 이 장소의 지도 위치는 자동으로 복원되지 않아요.")
+                        Text("새 Google 검색 장소의 경우 직접 입력한 이름·메모와 장소 ID를 저장해요. 웹에서 가져올 때 장소 ID로 지도 위치를 다시 조회해요.")
                     }
                     .font(.footnote)
                     .foregroundStyle(TripPlotTheme.secondaryText)
@@ -150,7 +150,7 @@ struct TripBackupView: View {
         return TripPlotCard(accent: accent) {
             VStack(alignment: .leading, spacing: 10) {
                 TripPlotCardHeading(title: "가져오기 미리보기", symbol: "doc.text.magnifyingglass", accent: accent)
-                Text(trip.name).font(.title3.bold()).accessibilityIdentifier("import-preview")
+                Text(trip.displayTitle).font(.title3.bold()).accessibilityIdentifier("import-preview")
                 Text([trip.country, "\(trip.startDate) ~ \(trip.endDate)"].filter { !$0.isEmpty }.joined(separator: " · "))
                 Text("일정 \(itineraryCount)곳 · 예비 \(reserveCount)곳 · 지출 \(expenseCount)건")
                 Text(dispositionText(preview.disposition)).foregroundStyle(TripPlotTheme.secondaryText)
@@ -242,7 +242,7 @@ private struct BackupTripList: View {
                 option("선택 안 함", id: "")
             }
             ForEach(trips.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }) { trip in
-                option(trip.name, id: trip.id, dates: "\(trip.startDate) ~ \(trip.endDate)")
+                option(trip.displayTitle, id: trip.id, dates: "\(trip.startDate) ~ \(trip.endDate)")
             }
         }
         .navigationTitle("대상 여행")

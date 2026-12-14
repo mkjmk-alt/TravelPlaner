@@ -3,7 +3,7 @@ import UIKit
 import NativeCore
 import PhotosUI
 
-private struct PendingMemoryDeletion {
+private struct MemoryEntryTarget {
     let index: Int
     let entry: [String: Any]
 }
@@ -25,7 +25,8 @@ struct TravelMemoryView: View {
     @State private var removePhoto = false
     @State private var editingIndex: Int?
     @State private var editingExpected: [String: Any]?
-    @State private var pendingDeletion: PendingMemoryDeletion?
+    @State private var pendingDeletion: MemoryEntryTarget?
+    @State private var pendingEdit: MemoryEntryTarget?
     @State private var error: String?
     @State private var draftID = "new"
     @State private var draftPersistenceEnabled = false
@@ -199,7 +200,24 @@ struct TravelMemoryView: View {
         .sheet(isPresented: $composerPresented) {
             composerSheet
         }
+        .alert("작성 중인 추억을 버릴까요?", isPresented: Binding(
+            get: { pendingEdit != nil }, set: { if !$0 { pendingEdit = nil } }
+        ), presenting: pendingEdit) { target in
+            Button("취소", role: .cancel) {}
+            Button("버리고 수정", role: .destructive) {
+                guard entries.indices.contains(target.index), NSDictionary(dictionary: entries[target.index]).isEqual(to: target.entry) else {
+                    error = "기록이 변경되었어요. 다시 선택해주세요."
+                    return
+                }
+                discardDraft()
+                stagedPhotoFileName = nil
+                beginEditing(index: target.index, entry: target.entry)
+            }
+        } message: { _ in
+            Text("다른 추억을 수정하면 임시 저장한 글과 사진이 사라집니다.")
+        }
         .task(id: tripID) {
+            pendingEdit = nil
             selectedJournalDay = nil
             pendingDeletion = nil
             composerPresented = false
@@ -318,16 +336,28 @@ struct TravelMemoryView: View {
                                 .accessibilityIdentifier("memory-date")
                             VStack(alignment: .leading, spacing: 7) {
                                 Text("제목").font(.system(size: 12, weight: .bold)).foregroundStyle(TripPlotTheme.secondaryText)
-                                TextField("예: 첫날 저녁, 야경이 예뻤던 순간", text: $title)
-                                    .font(.system(size: 15, weight: .medium))
-                                    .padding(12)
+                                HStack {
+                                    TextField("예: 첫날 저녁, 야경이 예뻤던 순간", text: $title)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .accessibilityIdentifier("memory-title")
+                                    if !title.isEmpty {
+                                        Button { title = "" } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .foregroundStyle(.secondary)
+                                                .frame(width: 38, height: 44)
+                                        }
+                                        .accessibilityLabel("제목 지우기")
+                                        .accessibilityIdentifier("memory-title-clear")
+                                    }
+                                }
+                                    .frame(minHeight: 44)
+                                    .padding(.horizontal, 12)
                                     .background(TripPlotTheme.softSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .overlay {
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                                             .strokeBorder(TripPlotTheme.border)
                                             .allowsHitTesting(false)
                                     }
-                                    .accessibilityIdentifier("memory-title")
                             }
                             VStack(alignment: .leading, spacing: 7) {
                                 Text("기록").font(.system(size: 12, weight: .bold)).foregroundStyle(TripPlotTheme.secondaryText)
@@ -492,13 +522,20 @@ struct TravelMemoryView: View {
                         Menu {
                             Button {
                                 pendingDeletion = nil
-                                beginEditing(index: entryIndex(entry, fallback: index), entry: entry)
+                                let target = entryIndex(entry, fallback: index)
+                                if editingIndex == target {
+                                    composerPresented = true
+                                } else if hasPendingDraft {
+                                    pendingEdit = MemoryEntryTarget(index: target, entry: entry)
+                                } else {
+                                    beginEditing(index: target, entry: entry)
+                                }
                             } label: {
                                 Label("추억 수정", systemImage: "pencil")
                             }
                             .accessibilityIdentifier("memory-edit")
                             Button(role: .destructive) {
-                                pendingDeletion = PendingMemoryDeletion(index: entryIndex(entry, fallback: index), entry: entry)
+                                pendingDeletion = MemoryEntryTarget(index: entryIndex(entry, fallback: index), entry: entry)
                             } label: {
                                 Label("추억 삭제", systemImage: "trash")
                             }
@@ -629,7 +666,11 @@ struct TravelMemoryView: View {
         let trimmedBody = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         do {
-            if let editingIndex, entries.indices.contains(editingIndex), let editingExpected {
+            if let editingIndex {
+                guard entries.indices.contains(editingIndex), let editingExpected else {
+                    error = "수정하던 기록을 찾지 못했어요. 작성한 내용은 임시 저장됩니다."
+                    return
+                }
                 let entry = entries[editingIndex]
                 var changes: [String: Any] = ["date": trimmedDate, "title": trimmedTitle, "body": trimmedBody]
                 if let stagedPhotoFileName {
@@ -722,6 +763,7 @@ struct TravelMemoryView: View {
             try store.applyMemoryChange(tripID: trip.id, change: .removeJournal(selector: selector(for: entry, index: index)))
             if editingIndex == index { discardDraft() }
             if editingIndex == index { resetForm() }
+            else if let editingIndex, editingIndex > index { self.editingIndex = editingIndex - 1 }
             error = nil
         } catch {
             self.error = error.localizedDescription

@@ -65,13 +65,16 @@ enum RoadRouteError: String, Decodable, LocalizedError {
         let travelMode: String
     }
 
-    private struct RouteResponse: Decodable { let path: [Point] }
+    private struct RouteResponse: Decodable {
+        let path: [Point]
+        let warnings: [String]?
+    }
     private struct ErrorResponse: Decodable { let code: RoadRouteError }
     private struct TestPlan: Encodable { let plan: String }
 
-    private var cache: [SegmentKey: [Coordinate]] = [:]
+    private var cache: [SegmentKey: RoadRoute] = [:]
     private var cacheOrder: [SegmentKey] = []
-    private var pending: [SegmentKey: Task<[Coordinate], Error>] = [:]
+    private var pending: [SegmentKey: Task<RoadRoute, Error>] = [:]
 
     func allowance(account: NativeAccountStore) async throws -> RoadRouteAllowance {
         try await request(method: "GET", body: nil, account: account)
@@ -81,13 +84,13 @@ enum RoadRouteError: String, Decodable, LocalizedError {
         try await request(method: "PATCH", body: JSONEncoder().encode(TestPlan(plan: plan)), account: account)
     }
 
-    func cachedPath(from origin: Coordinate, to destination: Coordinate, travelMode: TravelMode,
-                    userID: String) -> [Coordinate]? {
+    func cachedRoute(from origin: Coordinate, to destination: Coordinate, travelMode: TravelMode,
+                    userID: String) -> RoadRoute? {
         cache[SegmentKey(userID: userID, origin: origin, destination: destination, travelMode: travelMode)]
     }
 
-    func path(from origin: Coordinate, to destination: Coordinate, travelMode: TravelMode,
-              account: NativeAccountStore) async throws -> [Coordinate] {
+    func route(from origin: Coordinate, to destination: Coordinate, travelMode: TravelMode,
+              account: NativeAccountStore) async throws -> RoadRoute {
         guard let userID = account.userID else { throw RoadRouteError.login }
         let key = SegmentKey(userID: userID, origin: origin, destination: destination, travelMode: travelMode)
         if let cached = cache[key] { return cached }
@@ -100,7 +103,7 @@ enum RoadRouteError: String, Decodable, LocalizedError {
             )
             let result = try response.path.map { try Coordinate(latitude: $0.lat, longitude: $0.lng) }
             guard result.count >= 2 else { throw RoadRouteError.noRoute }
-            return result
+            return RoadRoute(path: result, warnings: response.warnings ?? [])
         }
         pending[key] = task
         defer { pending[key] = nil }

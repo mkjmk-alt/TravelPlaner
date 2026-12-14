@@ -63,7 +63,7 @@ class TripImportTest {
     @Test fun migrationPreservesOldPayload() = runBlocking {
         val name = "migration-${UUID.randomUUID()}.db"; val trip = candidate("schedule-edit.json").trip
         migration.createDatabase(name, 1).apply {
-            execSQL("INSERT INTO trips(id,json,updatedAt) VALUES(?,?,?)", arrayOf(trip.id, trip.toJson(), trip.updatedAt)); close()
+            execSQL("INSERT INTO trips(id,json,updatedAt) VALUES(?,?,?)", arrayOf<Any>(trip.id, trip.toJson(), trip.updatedAt)); close()
         }
         migration.runMigrationsAndValidate(name, 2, true, TripDatabase.MIGRATION_1_2).close()
         val db = TripDatabase.open(context, name)

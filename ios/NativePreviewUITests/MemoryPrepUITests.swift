@@ -291,16 +291,32 @@ final class MemoryPrepUITests: XCTestCase {
         app.buttons["memory-edit"].tap()
         let editTitle = app.textFields["memory-title"]
         XCTAssertTrue(editTitle.waitForExistence(timeout: 5))
-        editTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        editTitle.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: originalTitle.count))
+        XCTAssertEqual(editTitle.value as? String, originalTitle)
+        app.buttons["memory-title-clear"].tap()
+        editTitle.tap()
         editTitle.typeText("Edited Memory")
+        XCTAssertEqual(editTitle.value as? String, "Edited Memory")
         app.buttons["memory-edit-save-toolbar"].tap()
         XCTAssertTrue(app.staticTexts["Edited Memory"].waitForExistence(timeout: 5))
+
+        // Cancelling a switch to another entry must keep the unfinished draft.
+        app.buttons["memory-open-composer"].tap()
+        title.tap()
+        title.typeText("Unsaved draft")
+        app.buttons["memory-edit-cancel"].tap()
+        app.buttons["추억 관리"].firstMatch.tap()
+        app.buttons["memory-edit"].tap()
+        app.alerts["작성 중인 추억을 버릴까요?"].buttons["취소"].tap()
+        XCTAssertTrue(app.buttons["memory-resume-draft"].waitForExistence(timeout: 5))
 
         app.buttons["추억 관리"].firstMatch.tap()
         app.buttons["memory-delete"].tap()
         app.buttons.matching(identifier: "memory-delete-confirm").firstMatch.tap()
         XCTAssertFalse(app.staticTexts["Edited Memory"].waitForExistence(timeout: 2))
+        app.tabBars.buttons["내 여행"].tap()
+        app.tabBars.buttons["추억"].tap()
+        app.buttons["memory-resume-draft"].tap()
+        XCTAssertEqual(title.value as? String, "Unsaved draft")
     }
 
     func testMemoryDraftRestoresAfterLeavingAndReentering() {

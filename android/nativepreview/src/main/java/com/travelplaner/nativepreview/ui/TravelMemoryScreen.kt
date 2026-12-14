@@ -5,6 +5,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
@@ -35,7 +37,11 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var editingExpected by remember { mutableStateOf<JsonObject?>(null) }
     var removePhoto by remember { mutableStateOf(false) }
-    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingDelete by remember { mutableStateOf<Pair<Int, JsonObject>?>(null) }
+    var pendingEdit by remember { mutableStateOf<Pair<Int, JsonObject>?>(null) }
+    val focus = LocalFocusManager.current
+    val listState = rememberLazyListState()
+    var savedIndex by remember { mutableStateOf<Int?>(null) }
     var restoringDraft by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -80,7 +86,14 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
 
     LaunchedEffect(trip.id) {
         restoringDraft = true
-        val draft = model.loadMemoryDraft(trip.id, "new")
+        val draft = try {
+            model.loadMemoryDraft(trip.id, "new")
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            saveError = "임시 저장한 기록을 불러오지 못했어요. 새로 작성하면 이전 초안이 교체됩니다."
+            null
+        }
         if (draft != null) {
             date = draft.date
             title = draft.title
@@ -118,8 +131,7 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
                 stagedPhotoFileName = stagedPhotoFileName,
                 updatedAt = System.currentTimeMillis().toDouble(),
             )
-            model.saveMemoryDraft(draft)
-            if (isEditing) model.saveMemoryDraftAlias(draft, "new")
+            model.saveMemoryDraft(draft) { saveError = "작성 중인 기록을 임시 저장하지 못했어요." }
         }
     }
 
@@ -139,9 +151,37 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
         clearEditing()
     }
 
+    fun beginEditing(index: Int, row: JsonObject) {
+        if (entries.getOrNull(index) != row) {
+            saveError = "기록이 변경되었어요. 다시 선택해주세요."
+            return
+        }
+        if (hasDraftContent) model.discardMemoryDrafts(trip.id, draftID)
+        clearForm()
+        editingIndex = index
+        editingExpected = row
+        date = row["date"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        title = row["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        body = row["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        listState.requestScrollToItem(0)
+    }
+    LaunchedEffect(savedIndex, entries) {
+        val index = savedIndex ?: return@LaunchedEffect
+        if (index in entries.indices) {
+            // The save callback may arrive during layout. Defer the scroll until remeasurement.
+            listState.requestScrollToItem(index + 1)
+            savedIndex = null
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         ScreenHeader("여행 기록", onBack)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
+        if (restoringDraft) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("작성 중인 기록을 불러오고 있어요.")
+            return@Column
+        }
+        LazyColumn(state = listState, modifier = Modifier.testTag("memory-list"), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
             item {
                 Card {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -183,7 +223,11 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
                                 val index = editingIndex
                                 val expected = editingExpected
                                 val submittedDraftID = draftID
-                                if (index != null && expected != null && entries.indices.contains(index)) {
+                                if (index != null && (expected == null || index !in entries.indices)) {
+                                    saveError = "수정하던 기록을 찾지 못했어요. 작성한 내용은 임시 저장됩니다."
+                                    return@Button
+                                }
+                                if (index != null && expected != null) {
                                     val row = entries[index].jsonObject
                                     val changes = buildJsonObject {
                                         put("date", date.trim())
@@ -200,6 +244,8 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
                                         saving = false
                                         if (success) {
                                             model.discardMemoryDrafts(trip.id, submittedDraftID, submittedStagedPhoto)
+                                            focus.clearFocus()
+                                            savedIndex = index
                                             clearForm()
                                         } else saveError = "저장하지 못했어요. 입력 내용은 그대로 보관되어 있어요."
                                     }
@@ -219,12 +265,14 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
                                         saving = false
                                         if (success) {
                                             model.discardMemoryDrafts(trip.id, submittedDraftID, submittedStagedPhoto)
+                                            focus.clearFocus()
+                                            savedIndex = entries.size
                                             clearForm()
                                         } else saveError = "저장하지 못했어요. 입력 내용은 그대로 보관되어 있어요."
                                     }
                                 }
                             },
-                            enabled = canSave && !saving,
+                            enabled = canSave && !saving && !restoringDraft,
                             modifier = Modifier.fillMaxWidth().testTag(if (isEditing) "memory-edit-save" else "memory-save"),
                         ) { Text(if (isEditing) "기록 수정" else "기록 저장") }
                         saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -247,17 +295,19 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
                         }
                         IconButton(
                             onClick = {
-                                if (stagedPhotoFileName != null) model.removeMemoryPhoto(trip.id, stagedPhotoFileName!!)
-                                editingIndex = index
-                                editingExpected = row
-                                date = row["date"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                title = row["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                body = row["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                photoBytes = null; stagedPhotoFileName = null; photoError = null; removePhoto = false
+                                when {
+                                    editingIndex == index -> listState.requestScrollToItem(0)
+                                    hasDraftContent -> {
+                                        focus.clearFocus()
+                                        pendingEdit = index to row
+                                    }
+                                    else -> beginEditing(index, row)
+                                }
                             },
+                            enabled = !saving && !restoringDraft,
                             modifier = Modifier.testTag("memory-edit-$index"),
                         ) { Icon(Icons.Outlined.Edit, "편집") }
-                        IconButton(onClick = { pendingDeleteIndex = index }, modifier = Modifier.testTag("memory-delete-$index")) {
+                        IconButton(onClick = { pendingDelete = index to row }, enabled = !saving && !restoringDraft, modifier = Modifier.testTag("memory-delete-$index")) {
                             Icon(Icons.Outlined.Delete, "삭제")
                         }
                     }
@@ -266,28 +316,45 @@ fun TravelMemoryScreen(trip: TripDocument, model: TripViewModel, onBack: () -> U
         }
     }
 
-    pendingDeleteIndex?.let { index ->
-        if (entries.indices.contains(index)) {
+    pendingEdit?.let { (index, row) ->
+        AlertDialog(
+            onDismissRequest = { pendingEdit = null },
+            title = { Text("작성 중인 기록을 버릴까요?") },
+            text = { Text("다른 기록을 수정하면 임시 저장한 글과 사진이 사라집니다.") },
+            confirmButton = { TextButton(onClick = { pendingEdit = null; beginEditing(index, row) }) { Text("버리고 수정") } },
+            dismissButton = { TextButton(onClick = { pendingEdit = null }) { Text("취소") } },
+        )
+    }
+
+    pendingDelete?.let { (index, row) ->
+        if (entries.getOrNull(index) == row) {
             AlertDialog(
-                onDismissRequest = { pendingDeleteIndex = null },
+                onDismissRequest = { pendingDelete = null },
                 title = { Text("이 기록을 삭제할까요?") },
                 text = { Text("삭제한 기록은 복구할 수 없습니다.") },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             val submittedDraftID = draftID
-                            onChange(MemoryChange.RemoveJournal(memorySelector(entries[index].jsonObject, index, entries)), null, null) { success ->
+                            val editing = editingIndex
+                            saving = true
+                            onChange(MemoryChange.RemoveJournal(memorySelector(row, index, entries)), null, null) { success ->
+                                saving = false
                                 if (success) {
-                                    model.discardMemoryDrafts(trip.id, submittedDraftID)
-                                    if (editingIndex == index) clearForm()
+                                    if (editing == index) {
+                                        model.discardMemoryDrafts(trip.id, submittedDraftID)
+                                        clearForm()
+                                    } else if (editing != null && editing > index) {
+                                        editingIndex = editing - 1
+                                    }
                                 } else saveError = "삭제하지 못했어요."
                             }
-                            pendingDeleteIndex = null
+                            pendingDelete = null
                         },
                         modifier = Modifier.testTag("memory-delete-confirm"),
                     ) { Text("삭제") }
                 },
-                dismissButton = { TextButton(onClick = { pendingDeleteIndex = null }) { Text("취소") } },
+                dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("취소") } },
             )
         }
     }

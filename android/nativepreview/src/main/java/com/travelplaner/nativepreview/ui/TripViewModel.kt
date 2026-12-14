@@ -35,7 +35,12 @@ class TripViewModel(private val repository: TripRepository, private val savedSta
 
     fun refreshSavedPlaces() {
         viewModelScope.launch {
-            try { val rows=repository.listSavedPlaces(); mutableState.update { it.copy(savedPlaces=rows,savedLoadError=null,savedLoading=false) } }
+            try {
+                operations.withLock {
+                    val rows = repository.listSavedPlaces()
+                    mutableState.update { it.copy(savedPlaces=rows, savedLoadError=null, savedLoading=false) }
+                }
+            }
             catch(error:CancellationException) { throw error }
             catch(_:Exception) { mutableState.update { it.copy(savedLoadError="저장 장소를 읽지 못했어요. 원본은 보존됩니다.",savedLoading=false) } }
         }
@@ -121,7 +126,7 @@ class TripViewModel(private val repository: TripRepository, private val savedSta
                     } else if (photoBytes == null) change else {
                         val store = requireNotNull(mediaStore) { "사진 저장소를 사용할 수 없어요." }
                         transientReference = withContext(Dispatchers.IO) { store.write(photoBytes, tripID) }
-                        MemoryPhotoDraft.attach(change, transientReference!!.fileName)
+                        MemoryPhotoDraft.attach(change, transientReference.fileName)
                     }
                     val trip = repository.applyMemoryChange(tripID, prepared)
                     mutableState.update { it.copy(trips = it.trips.filterNot { old -> old.id == tripID } + trip, expenseBusy = false, expenseError = null) }
@@ -168,15 +173,21 @@ class TripViewModel(private val repository: TripRepository, private val savedSta
         }
     }
 
-    fun saveMemoryDraft(draft: JournalEditorDraft) {
+    fun saveMemoryDraft(draft: JournalEditorDraft, onError: () -> Unit) {
         viewModelScope.launch {
-            operations.withLock { withContext(Dispatchers.IO) { memoryDraftStore?.saveJournal(draft) } }
-        }
-    }
-
-    fun saveMemoryDraftAlias(draft: JournalEditorDraft, draftId: String) {
-        viewModelScope.launch {
-            operations.withLock { withContext(Dispatchers.IO) { memoryDraftStore?.saveJournal(draft, draftId) } }
+            try {
+                operations.withLock {
+                    withContext(Dispatchers.IO) {
+                        val drafts = checkNotNull(memoryDraftStore)
+                        drafts.saveJournal(draft)
+                        if (draft.mode == JournalEditorMode.EDIT) drafts.saveJournal(draft, "new")
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                onError()
+            }
         }
     }
 
@@ -197,7 +208,7 @@ class TripViewModel(private val repository: TripRepository, private val savedSta
                     val ids = setOf(draftID, "new")
                     if (draftStore != null && media != null) {
                         ids.forEach { id ->
-                            val staged = draftStore.loadJournal(tripID, id)?.stagedPhotoFileName
+                            val staged = runCatching { draftStore.loadJournal(tripID, id)?.stagedPhotoFileName }.getOrNull()
                             if (staged != null && staged != preservingPhotoFileName) {
                                 runCatching { media.remove(media.reference(tripID, staged)) }
                             }

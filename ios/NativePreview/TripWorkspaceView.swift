@@ -52,8 +52,9 @@ struct TripWorkspaceView:View {
     @State private var searchBarHeight: CGFloat = 52
     @State private var routeMode:WorkspaceRouteMode
     @State private var travelMode:WorkspaceTravelMode
-    @State private var roadPaths: [String: [Coordinate]] = [:]
-    @State private var roadPathsKey: String?
+    @State private var roadRoutes: [String: RoadRoute] = [:]
+    @State private var showRouteWarnings = false
+    @State private var roadRoutesKey: String?
     @State private var routeLoading=false
     @State private var routeStatus=""
     private let dividerHeight: CGFloat = 44
@@ -88,6 +89,22 @@ struct TripWorkspaceView:View {
     }
     private var selectedRouteLegs: [MapRouteLeg] {
         projection.routes.filter { $0.day == selected }.flatMap(\.legs)
+    }
+
+    @ViewBuilder private var koreanDirections: some View {
+        let legs = selectedRouteLegs.filter(\.requiresExternalDirections)
+        if !legs.isEmpty {
+            Text("한국 구간 \(legs.count)개는 Google 길찾기가 지원되지 않아 점선으로 표시합니다. 조회 한도는 차감되지 않습니다.")
+            if legs.contains(where: { $0.kakaoDirectionsURL(walking: travelMode == .walking) != nil }) {
+                Menu("카카오맵에서 \(travelMode.title) 길찾기") {
+                    ForEach(legs, id: \.destination.key) { leg in
+                        if let url = leg.kakaoDirectionsURL(walking: travelMode == .walking) {
+                            Link("\(leg.origin.label) → \(leg.destination.label)", destination: url)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var routeTaskKey: String {
@@ -156,7 +173,7 @@ struct TripWorkspaceView:View {
         }
             .background(TripPlotTheme.background)
             .tint(TripPlotRootTab.trips.accent)
-            .navigationTitle("일정·지도").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(trip?.isCollaborativeCopy == true ? "일정·지도 · 공동 편집본" : "일정·지도").navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 selected = min(max(0, selected), trip?.dayCount ?? 1)
                 if cameraValues.isEmpty {
@@ -225,7 +242,9 @@ struct TripWorkspaceView:View {
             }
     }
     private func mapPane(projection: MapProjection, bottomInset: CGFloat, active: Bool, itineraryMarkers: ItineraryMapMarkers) -> some View {
-        let paths = roadPathsKey == routeTaskKey ? roadPaths : cachedRoadPaths()
+        let routes = roadRoutesKey == routeTaskKey ? roadRoutes : cachedRoadRoutes()
+        let paths = routes.mapValues(\.path)
+        let notices = RoadRoute.notices(routes.keys.sorted().compactMap { routes[$0] }, walking: travelMode == .walking)
         return ZStack(alignment:.top) {
             NativeMapPane(projection:projection,command:map.cameraCommand,routePaths:paths,topInset:searchBarHeight + searchTopPadding,bottomInset:bottomInset,searchPlace:selectedSearchPlace,pinnedCoordinate:pinnedCoordinate,itineraryMarkers:itineraryMarkers,active:active,onSelect:selectMarker,onSelectPOI:selectMapPOI,onLongPress:selectMapCoordinate,onTapMap:clearItineraryFocus,initialCamera:MapCameraSnapshot(values:cameraValues),onCameraIdle:{snapshot in
                 guard !isResizingSplit else { return }
@@ -236,17 +255,28 @@ struct TripWorkspaceView:View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if searchQuery.isEmpty { searchBarHeight = height }
                     }
+                if let first = notices.first, searchQuery.isEmpty {
+                    Button { showRouteWarnings = true } label: {
+                        Label(notices.count > 1 ? "\(first) 외 \(notices.count - 1)건" : first, systemImage: "exclamationmark.triangle")
+                            .font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                            .padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .foregroundStyle(.primary)
+                    .alert("경로 안내", isPresented: $showRouteWarnings) {
+                        Button("확인", role: .cancel) {}
+                    } message: { Text(notices.joined(separator: "\n\n")) }
+                }
                 Spacer(minLength:0)
             }
             .padding(.horizontal,12).padding(.top, searchTopPadding)
         }
         .clipped()
     }
-    private func cachedRoadPaths() -> [String: [Coordinate]] {
+    private func cachedRoadRoutes() -> [String: RoadRoute] {
         guard routeMode == .road, ratio > 0, phase == .active, let userID = account.userID else { return [:] }
-        var paths: [String: [Coordinate]] = [:]
+        var paths: [String: RoadRoute] = [:]
         for leg in selectedRouteLegs {
-            paths[leg.destination.key] = GoogleRoutesClient.shared.cachedPath(
+            paths[leg.destination.key] = GoogleRoutesClient.shared.cachedRoute(
                 from: leg.origin.coordinate, to: leg.destination.coordinate,
                 travelMode: travelMode.apiValue, userID: userID
             )
@@ -257,36 +287,38 @@ struct TripWorkspaceView:View {
     private func resolveRoadRoutes() async {
         guard !Task.isCancelled else { return }
         let requestKey = routeTaskKey
-        roadPathsKey = nil
-        roadPaths = cachedRoadPaths()
+        roadRoutesKey = nil
+        roadRoutes = cachedRoadRoutes()
         routeStatus = ""
         routeLoading = false
         guard routeMode == .road else { return }
         guard ratio > 0,phase == .active else { routeStatus="지도를 열면 도로 경로를 불러옵니다.";return }
         guard selected > 0 else { routeStatus="예비 목록에는 경로를 표시하지 않습니다.";return }
-        let legs = selectedRouteLegs
-        guard !legs.isEmpty else { routeStatus="경로를 보려면 위치가 있는 장소를 2개 이상 추가해주세요.";return }
+        let allLegs = selectedRouteLegs
+        guard !allLegs.isEmpty else { routeStatus="경로를 보려면 위치가 있는 장소를 2개 이상 추가해주세요.";return }
+        let legs = allLegs.filter { !$0.requiresExternalDirections }
+        guard !legs.isEmpty else { return }
         guard let userID = account.userID else {
             routeStatus = "로그인하면 실제 길을 계산할 수 있어요. 지금은 직선으로 연결합니다."
             return
         }
 
         let mode = travelMode.apiValue
-        roadPathsKey = requestKey
-        let uncached = legs.filter { roadPaths[$0.destination.key] == nil }
+        roadRoutesKey = requestKey
+        let uncached = legs.filter { roadRoutes[$0.destination.key] == nil }
         routeLoading = !uncached.isEmpty
         var stopped: RoadRouteError?
         await ItineraryRoadRoutes.load(uncached, resolve: { leg in
             guard account.userID == userID else { throw CancellationError() }
-            return try await GoogleRoutesClient.shared.path(
+            return try await GoogleRoutesClient.shared.route(
                 from: leg.origin.coordinate, to: leg.destination.coordinate,
                 travelMode: mode, account: account
             )
         }) { leg, result in
             guard requestKey == routeTaskKey else { return false }
             switch result {
-            case .success(let path):
-                roadPaths[leg.destination.key] = path
+            case .success(let route):
+                roadRoutes[leg.destination.key] = route
             case .failure(let error):
                 let reason = error as? RoadRouteError ?? .unavailable
                 if reason != .noRoute && stopped == nil { stopped = reason }
@@ -296,13 +328,13 @@ struct TripWorkspaceView:View {
 
         guard !Task.isCancelled, requestKey == routeTaskKey else { return }
         routeLoading = false
-        let fallbackCount = legs.count - roadPaths.count
+        let fallbackCount = legs.count - roadRoutes.count
         if let stopped {
             routeStatus = "\(stopped.localizedDescription) 나머지 구간은 직선으로 연결합니다."
         } else if fallbackCount > 0 {
             routeStatus = "\(fallbackCount)개 구간은 길을 찾지 못해 직선으로 연결합니다."
         } else {
-            routeStatus = "선택한 일차의 경로 \(roadPaths.count)개 구간을 표시합니다."
+            routeStatus = "선택한 일차의 경로 \(roadRoutes.count)개 구간을 표시합니다."
         }
     }
     private func divider(horizontal:Bool,extent:Double)->some View {
@@ -329,10 +361,11 @@ struct TripWorkspaceView:View {
                         Text("자동차").tag(WorkspaceTravelMode.driving)
                         Text("도보").tag(WorkspaceTravelMode.walking)
                     }
+                    koreanDirections
                     if routeLoading {
                         Text("경로 계산 중…")
-                    } else {
-                        Text(routeStatus.isEmpty ? "선택한 일차의 실제 길을 표시합니다.":routeStatus)
+                    } else if !routeStatus.isEmpty {
+                        Text(routeStatus)
                             .foregroundStyle(routeStatus.contains("못") || routeStatus.contains("필요") ? Color.orange:Color.secondary)
                             .accessibilityIdentifier("roadRouteStatus")
                     }

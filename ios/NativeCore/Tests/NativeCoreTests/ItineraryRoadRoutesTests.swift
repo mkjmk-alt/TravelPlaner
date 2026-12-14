@@ -2,6 +2,52 @@ import XCTest
 @testable import NativeCore
 
 final class ItineraryRoadRoutesTests: XCTestCase {
+    func testDomesticDirectionsAndNearbyForeignLocations() throws {
+        func marker(_ lat: Double, _ lng: Double) throws -> MapMarker {
+            let point = try Coordinate(latitude: lat, longitude: lng)
+            return MapMarker(key: "\(lat)", coordinate: point, label: "개인 메모", kind: .day(1),
+                             tripID: nil, itemKey: nil, favoriteID: nil)
+        }
+        let start = try marker(37.5759, 126.9768)
+        let end = try marker(37.572, 126.975)
+        let leg = MapRouteLeg(origin: start, destination: end)
+        XCTAssertTrue(leg.requiresExternalDirections)
+        let url = try XCTUnwrap(leg.kakaoDirectionsURL(walking: true))
+        XCTAssertEqual(url.host, "map.kakao.com")
+        XCTAssertEqual(url.path, "/link/by/walk/출발,37.5759,126.9768/도착,37.572,126.975")
+        XCTAssertTrue(leg.kakaoDirectionsURL(walking: false)?.path.contains("/car/") == true)
+        XCTAssertTrue(try marker(33.5, 126.5).coordinate.usesKoreanDirections)
+        XCTAssertTrue(try marker(35.18, 129.07).coordinate.usesKoreanDirections)
+        let tsushima = try marker(34.65, 129.46)
+        let japan = try marker(43.06, 141.35)
+        XCTAssertFalse(MapRouteLeg(origin: tsushima, destination: japan).requiresExternalDirections)
+        XCTAssertNil(MapRouteLeg(origin: start, destination: japan).kakaoDirectionsURL(walking: true))
+    }
+
+    func testOffshoreIslandsAndNorthernDomesticStops() throws {
+        let points = [
+            (37.97, 124.68), (37.83, 124.71), (34.69, 125.2), (34.88, 125.41),
+            (37.24, 131.87), (37.49, 130.9), (33.117, 126.27), (33.96, 126.3),
+            (37.91, 126.75), (38.37, 128.16), (38.58, 128.37)
+        ]
+        for (lat, lng) in points {
+            XCTAssertTrue(try Coordinate(latitude: lat, longitude: lng).usesKoreanDirections)
+        }
+        for (lat, lng) in [(34.7, 129.4), (33.59, 130.4), (37.97, 126.55)] {
+            XCTAssertFalse(try Coordinate(latitude: lat, longitude: lng).usesKoreanDirections)
+        }
+    }
+
+    func testWarningsBelongOnlyToDisplayedRoutesAndAreNotRepeated() {
+        let route = RoadRoute(path: [], warnings: [" 공사 구간 ", "공사 구간", " "])
+        XCTAssertTrue(RoadRoute.notices([], walking: true).isEmpty)
+        XCTAssertEqual(RoadRoute.notices([route, route], walking: false), ["공사 구간"])
+        let walking = RoadRoute.notices([route, route], walking: true)
+        XCTAssertEqual(walking.count, 2)
+        XCTAssertTrue(walking.first?.contains("보행로") == true)
+        XCTAssertEqual(walking.last, "공사 구간")
+    }
+
     private enum SampleError: Error { case unavailable }
 
     private func sampleLegs() throws -> [MapRouteLeg] {

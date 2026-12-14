@@ -1569,7 +1569,7 @@ struct SettlementView: View {
         let names = Dictionary(uniqueKeysWithValues: result.people.map { ($0.id, $0.name) })
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 5) {
-                if let trip { Text(trip.name).font(.subheadline.weight(.semibold)).foregroundStyle(TripPlotTheme.slate) }
+                if let trip { Text(trip.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(TripPlotTheme.slate) }
                 Text("정산 대상 지출 · \(result.expenseCount)건")
                     .font(.caption.weight(.semibold)).foregroundStyle(accent)
                 Text(won(result.totalKRW))

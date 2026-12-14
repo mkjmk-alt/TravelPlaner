@@ -58,7 +58,7 @@ struct TravelExpenseComparisonView: View {
             Text(label).font(.caption.weight(.semibold)).foregroundStyle(TripPlotTheme.secondaryText)
             Picker(label, selection: selection) {
                 ForEach(trips.filter { $0.id != otherID }) { trip in
-                    Text("\(trip.name) · \(trip.startDate)").tag(trip.id)
+                    Text("\(trip.displayTitle) · \(trip.startDate)").tag(trip.id)
                 }
             }
             .labelsHidden()
@@ -93,7 +93,7 @@ struct TravelExpenseComparisonView: View {
             TripPlotCard {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("일차별 지출").font(.headline).accessibilityAddTraits(.isHeader)
-                    columns { Text(first.overview.trip.name) } second: { Text(second.overview.trip.name) }
+                    columns { Text(first.overview.trip.displayTitle) } second: { Text(second.overview.trip.displayTitle) }
                     ForEach(days, id: \.self) { day in
                         comparisonRow(day == 0 ? "여행 전 준비" : "\(day)일차",
                                       first: first.dayAmount(day), second: second.dayAmount(day))
@@ -111,7 +111,7 @@ struct TravelExpenseComparisonView: View {
             TripPlotCard {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("결제 수단별 지출").font(.headline).accessibilityAddTraits(.isHeader)
-                    columns { Text(first.overview.trip.name) } second: { Text(second.overview.trip.name) }
+                    columns { Text(first.overview.trip.displayTitle) } second: { Text(second.overview.trip.displayTitle) }
                     ForEach(codes, id: \.self) { code in
                         comparisonRow(ExpensePaymentMethod(rawValue: code)?.label ?? "미지정",
                                       first: first.paymentAmount(code), second: second.paymentAmount(code))
@@ -130,9 +130,9 @@ struct TravelExpenseComparisonView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("카테고리별 지출").font(.headline).accessibilityAddTraits(.isHeader)
                     columns {
-                        Text(first.overview.trip.name).font(.subheadline.weight(.semibold))
+                        Text(first.overview.trip.displayTitle).font(.subheadline.weight(.semibold))
                     } second: {
-                        Text(second.overview.trip.name).font(.subheadline.weight(.semibold))
+                        Text(second.overview.trip.displayTitle).font(.subheadline.weight(.semibold))
                     }
                     ForEach(categories) { category in
                         Divider()
@@ -146,7 +146,7 @@ struct TravelExpenseComparisonView: View {
 
     private func tripHeading(_ comparison: Comparison) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(comparison.overview.trip.name).font(.subheadline.weight(.bold))
+            Text(comparison.overview.trip.displayTitle).font(.subheadline.weight(.bold))
             Text("\(comparison.days)일 · \(comparison.people)명")
                 .font(.caption)
                 .foregroundStyle(TripPlotTheme.secondaryText)

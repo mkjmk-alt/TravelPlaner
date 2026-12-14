@@ -4,6 +4,8 @@
     <string name="offline_message">기기에 저장된 일정은 삭제되지 않습니다.</string>
     <string name="server_unavailable_title">앱 서버에 연결할 수 없습니다</string>
     <string name="server_unavailable_message">잠시 후 다시 시도해주세요. 기기에 저장된 일정은 삭제되지 않습니다.</string>
+    <string name="renderer_stopped">여행 화면이 중단됐어요</string>
+    <string name="renderer_retry">다시 시도를 눌러 여행 목록을 열어 주세요. 저장하지 않은 변경 사항은 사라졌을 수 있어요.</string>
     <string name="retry">다시 시도</string>
     <string name="download_description">TripPlot 파일을 저장하고 있습니다.</string>
     <string name="download_started">다운로드를 시작했습니다.</string>

@@ -22,6 +22,8 @@ fun TripBackupScreen(model: TripBackupViewModel, trips: List<TripDocument>, init
     val state by model.state.collectAsStateWithLifecycle()
     val resolver = LocalContext.current.contentResolver
     var selected by rememberSaveable(initialTripID) { mutableStateOf(initialTripID) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val selectedTrip = trips.find { it.id == selected }
     var choosing by rememberSaveable { mutableStateOf(false) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) model.selectFile { BackupFileAccess.read(resolver, uri) } }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri == null) model.cancelExport() else model.writeExport { BackupFileAccess.write(resolver, uri, it) } }
@@ -69,13 +71,35 @@ fun TripBackupScreen(model: TripBackupViewModel, trips: List<TripDocument>, init
         }
         item {
             HorizontalDivider(); Text("여행 백업 내보내기", style = MaterialTheme.typography.titleLarge)
-            Text("전역 저장 장소는 포함되지 않습니다. 새 Google 검색 장소는 직접 입력한 이름·메모와 장소 ID만 내보냅니다. 현재 웹 가져오기는 이 참조의 지도 위치를 자동 복원하지 않습니다.",style=MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { choosing = true }, enabled = trips.isNotEmpty() && !state.busy) { Text(trips.find { it.id == selected }?.name ?: "내보낼 여행 선택") }
-            Button(onClick = { trips.find { it.id == selected }?.let(model::requestExport) }, enabled = !state.busy && trips.any { it.id == selected }, modifier = Modifier.fillMaxWidth().testTag("backupExport")) { Text("JSON 파일로 내보내기") }
+            Text("전역 저장 장소는 포함되지 않습니다. 새 Google 검색 장소는 직접 입력한 이름·메모와 장소 ID만 내보냅니다. 웹에서는 장소 ID로 지도 위치를 다시 조회합니다.",style=MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { query = ""; choosing = true }, enabled = trips.isNotEmpty() && !state.busy) {
+                Text(selectedTrip?.let { "${it.name} · ${it.startDate} ~ ${it.endDate}" } ?: "내보낼 여행 선택")
+            }
+            Button(onClick = { selectedTrip?.let(model::requestExport) }, enabled = !state.busy && selectedTrip != null, modifier = Modifier.fillMaxWidth().testTag("backupExport")) { Text("JSON 파일로 내보내기") }
             Text("공유 연결·관리 권한 정보는 내보내지 않습니다.", style = MaterialTheme.typography.bodySmall)
         }
     }
     if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("내보낼 여행") }, text = {
-        LazyColumn { items(trips.size) { index -> TextButton(onClick = { selected = trips[index].id; choosing = false }) { Text(trips[index].name) } } }
+        val keyword = query.trim()
+        val matches = trips.filter {
+            it.name.contains(keyword, ignoreCase = true) || it.startDate.contains(keyword) || it.endDate.contains(keyword)
+        }
+        Column {
+            OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("여행 이름·날짜 검색") },
+                singleLine = true, modifier = Modifier.fillMaxWidth().testTag("backupQuery"))
+            if (matches.isEmpty()) Text("검색 결과가 없습니다.", modifier = Modifier.padding(vertical = 12.dp))
+            LazyColumn {
+                items(matches.size, key = { matches[it].id }) { index ->
+                    val trip = matches[index]
+                    TextButton(onClick = { selected = trip.id; choosing = false }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text(trip.name)
+                            Text(trip.startDate + " ~ " + trip.endDate, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (selected == trip.id) Text("선택됨")
+                    }
+                }
+            }
+        }
     }, confirmButton = { TextButton(onClick = { choosing = false }) { Text("취소") } })
 }

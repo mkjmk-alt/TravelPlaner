@@ -36,7 +36,7 @@ xcodebuild -project TravelPlaner.xcodeproj -scheme TripPlotNativePreview \
   -derivedDataPath DerivedData/NativePreview CODE_SIGNING_ALLOWED=NO build
 ```
 
-Android에서는 **nativepreview** 모듈을 실행합니다.
+Android에서는 **nativepreview** 모듈을 실행합니다. Android SDK Platform 37.2와 JDK 17 도구 모음이 필요합니다. [서명·지도 설정](android/UPLOAD_KEY.md)을 확인하세요.
 
 ```bash
 cd android
@@ -87,7 +87,7 @@ xcodebuild -project TravelPlaner.xcodeproj \
 
 ## Android 앱
 
-요구 사항: JDK 17, Android SDK 36.
+JDK 17 도구 모음과 Android SDK Platform 37.2를 설치하세요.
 
 ```bash
 cd android

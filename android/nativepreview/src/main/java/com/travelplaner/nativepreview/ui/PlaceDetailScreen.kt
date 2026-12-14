@@ -1,7 +1,6 @@
 package com.travelplaner.nativepreview.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -67,6 +66,6 @@ fun GooglePlaceReference(place:ResolvedPlace) {
 }
 @Composable
 fun GooglePlacesAttribution() {
-    val resource=if(isSystemInDarkTheme()) com.google.android.libraries.places.R.drawable.places_powered_by_google_dark else com.google.android.libraries.places.R.drawable.places_powered_by_google_light
+    val resource = com.google.android.libraries.places.R.drawable.google_maps_attribution_image
     Image(painterResource(resource),"Google Maps",Modifier.height(18.dp))
 }

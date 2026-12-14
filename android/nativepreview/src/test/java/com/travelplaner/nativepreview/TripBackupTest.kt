@@ -6,6 +6,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TripBackupTest {
+    @Test fun joinedBackupsOmitSharingCodesAndRestoreAsPrivateTrips() {
+        val base = TripBackup.decode(contractBytes("trip.json")).trip
+        val trip = TripDocument(buildJsonObject {
+            base.json.forEach { (key, value) -> put(key, value) }
+            put("id", "shared-code")
+            put("sharedId", "code")
+            put("shareMode", "collaborative")
+            put("sharedSourceTripID", base.id)
+            put("sharedManagementToken", "private")
+        })
+        for (data in listOf(TripBackup.encode(trip), MemoryBackup.encode(trip) { null })) {
+            val fields = Json.parseToJsonElement(data.decodeToString()).jsonObject
+            for (key in listOf("id", "sharedId", "sharedSourceTripID", "sharedManagementToken", "shareMode")) {
+                assertNull(fields[key])
+            }
+            assertTrue(TripBackup.decode(data).trip.id.startsWith("import-"))
+        }
+        assertEquals("shared-code", trip.id)
+    }
+
+    @Test fun oldUnlinkedBackupDoesNotRestoreTheLinkCode() {
+        val fields = TripBackup.decode(contractBytes("trip.json")).trip.json.toMutableMap()
+        fields["id"] = JsonPrimitive("shared-11111111-2222-4333-8444-555555555555")
+        fields["localOnly"] = JsonPrimitive(true)
+        val restored = TripBackup.decode(JsonObject(fields).toString().encodeToByteArray()).trip
+        assertTrue(restored.id.startsWith("import-"))
+        assertNull(restored.json["localOnly"])
+    }
+
     @Test fun displayNameFillsMissingOrBlankItemNamesAndPreservesFields() {
         val item = Json.parseToJsonElement("""{"displayName":"별칭","googlePlaceId":"g","extra":{"nested":true}}""").jsonObject
         val bytes = contractBytes("display-name-backup.json")

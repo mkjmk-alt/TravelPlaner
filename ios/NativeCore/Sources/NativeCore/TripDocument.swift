@@ -15,6 +15,13 @@ public struct TripDocument: Identifiable {
     private let scheduledEndDate: String?
     public var id: String { raw["id"] as? String ?? "" }
     public var name: String { raw["name"] as? String ?? "" }
+    public var isCollaborativeCopy: Bool {
+        guard let shareID = raw["sharedId"] as? String, !shareID.isEmpty else { return false }
+        return raw["sharedSourceTripID"] != nil || id == "shared-" + shareID
+    }
+    public var displayTitle: String {
+        isCollaborativeCopy ? "공동 편집본 · \(name)" : name
+    }
     public var days: [[String: Any]] { raw["itinerary"] as? [[String: Any]] ?? [] }
     public var dayCount: Int { days.count }
     public var country: String { raw["country"] as? String ?? "" }
