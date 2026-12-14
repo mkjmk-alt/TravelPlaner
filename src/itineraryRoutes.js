@@ -1,3 +1,5 @@
+import { isKoreanRoutePoint, kakaoDirectionsURL } from './koreaRoutes.js';
+
 export const ROUTE_SETTINGS_STORAGE_KEY = 'tripplot_map_route_settings';
 
 export const normalizeRouteSettings = settings => ({
@@ -22,30 +24,71 @@ const parseDay = day => Number.parseInt(String(day).replace(/[^0-9]/g, ''), 10) 
 
 export const buildItineraryRouteGroups = ({ itinerary = [], activeDay, showFullRoute = false, getPoint = getRoutePoint }) => {
   if (!showFullRoute && (activeDay === 'reserve' || !parseDay(activeDay))) return [];
-  const days = itinerary.map((plan, index) => ({
-    id: `day-${plan.day}-${index}`,
-    kind: 'day',
-    day: parseDay(plan.day) || index + 1,
-    colorIndex: index,
-    points: (plan.items || []).map(getPoint).filter(Boolean)
-  })).filter(group => group.points.length > 0);
-  if (!showFullRoute) return days.filter(group => group.day === parseDay(activeDay));
-  return days.flatMap((group, index) => index === 0 ? [group] : [{
-    id: `bridge-${days[index - 1].id}-${group.id}`,
-    kind: 'bridge',
-    points: [days[index - 1].points.at(-1), group.points[0]]
-  }, group]);
+  const groups = [];
+  let previousDayEnd = null;
+  itinerary.forEach((plan, index) => {
+    const day = parseDay(plan.day) || index + 1;
+    if (!showFullRoute && day !== parseDay(activeDay)) return;
+    const items = plan.items || [];
+    const id = 'day-' + plan.day + '-' + index;
+    let group = null;
+    let lastStop = null;
+    items.forEach((item, itemIndex) => {
+      const point = getPoint(item);
+      // A missing stop breaks the route. Do not charge for a shortcut over it.
+      if (!point) {
+        group = null;
+        lastStop = null;
+        return;
+      }
+      const label = [item.displayName, item.name].find(value => typeof value === 'string' && value.trim())
+        || (day + '일차 ' + (itemIndex + 1) + '번');
+      if (showFullRoute && !itemIndex && previousDayEnd) {
+        groups.push({
+          id: 'bridge-' + previousDayEnd.id + '-' + id, kind: 'bridge',
+          points: [previousDayEnd.point, point], labels: [previousDayEnd.label, label]
+        });
+      }
+      if (!group) {
+        group = {
+          id: itemIndex ? id + '-part-' + itemIndex : id, kind: 'day', day, colorIndex: index,
+          continuation: groups.at(-1)?.day === day, points: [], labels: []
+        };
+        groups.push(group);
+      }
+      group.points.push(point);
+      group.labels.push(label);
+      lastStop = { id, point, label };
+    });
+    if (items.length) previousDayEnd = lastStop;
+  });
+  return groups;
 };
 
 const getRouteTasks = groups => groups.flatMap(group => {
-  const points = group.points.filter(point => getRoutePoint(point));
+  const points = group.points;
   return points.slice(1).flatMap((destination, index) => {
     const origin = points[index];
+    if (!getRoutePoint(origin) || !getRoutePoint(destination)) return [];
     return Number(origin.lat) === Number(destination.lat) && Number(origin.lng) === Number(destination.lng)
       ? []
-      : [{ id: `${group.id}-segment-${index}`, group, origin, destination }];
+      : [{ id: `${group.id}-segment-${index}`, group, origin, destination, index }];
   });
 });
+
+// A cross-border leg has no domestic road connection either, but cannot open in Kakao.
+const needsExternalRoute = ({ origin, destination }) =>
+  isKoreanRoutePoint(origin) || isKoreanRoutePoint(destination);
+
+export function koreanRouteLinks(groups, travelMode) {
+  return getRouteTasks(groups).filter(needsExternalRoute).map(({ id, group, origin, destination, index }) => ({
+    id,
+    from: group.labels?.[index] || '출발',
+    to: group.labels?.[index + 1] || '도착',
+    url: isKoreanRoutePoint(origin) && isKoreanRoutePoint(destination)
+      ? kakaoDirectionsURL(origin, destination, travelMode) : null
+  }));
+}
 
 export const getRouteSegmentCount = groups => getRouteTasks(groups).length;
 
@@ -122,11 +165,11 @@ export function getDisplayedRoutes(groups, mode, roadSegments) {
   if (mode !== 'road') return groups.filter(group => group.points.length > 1).map(group => ({ ...group, path: group.points }));
   const roads = new Map(roadSegments.map(segment => [segment.id, segment]));
   return getRouteTasks(groups).map(({ id, group, origin, destination }) =>
-    roads.get(id) || { ...group, id, path: [origin, destination] });
+    roads.get(id) || { ...group, id, fallback: true, path: [origin, destination] });
 }
 
 export const resolveRoadRouteGroups = async ({ groups, resolveRoute, travelMode = 'DRIVING', signal }) => {
-  const tasks = getRouteTasks(groups);
+  const tasks = getRouteTasks(groups).filter(task => !needsExternalRoute(task));
   const results = new Array(tasks.length);
   const failures = [];
   let nextIndex = 0;
@@ -159,11 +202,16 @@ export const resolveRoadRouteGroups = async ({ groups, resolveRoute, travelMode 
   await Promise.all(Array.from({ length: Math.min(2, tasks.length) }, worker));
   throwIfAborted();
   const segments = results.filter(Boolean);
+  const warnings = segments.flatMap(segment => segment.warnings)
+    .filter(message => typeof message === 'string' && message.trim()).map(message => message.trim());
+  if (segments.length && travelMode === 'WALKING') {
+    warnings.unshift('Google 도보 경로는 베타 서비스로, 일부 보도나 보행로가 누락될 수 있어요.');
+  }
   return {
     segments,
     failures,
     total: tasks.length,
     error,
-    warnings: [...new Set(segments.flatMap(segment => segment.warnings))]
+    warnings: [...new Set(warnings)]
   };
 };

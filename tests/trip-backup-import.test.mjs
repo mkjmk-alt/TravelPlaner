@@ -14,7 +14,7 @@ test('restores day and reserve places named only by their display name', async (
   }
 });
 test('same backup opens original, edited import or requests explicit restoration after deletion', async () => {
-  const file = new Blob([JSON.stringify({ ...base, sharedManagementToken: 'excluded', sharedId: 'excluded' })]);
+  const file = new Blob([JSON.stringify({ ...base, sharedManagementToken: 'excluded', sharedId: 'excluded', sharedSourceTripID: 'original', shareMode: 'collaborative' })]);
   const { data, digest } = await readTripBackup(file);
   assert.deepEqual(data, base);
   assert.equal(digest.length, 64);
@@ -43,4 +43,12 @@ test('preserves legacy reference types and assigns the same missing item IDs as 
   assert.equal(data.itinerary[1].items[0].id, '1');
   backup.reserveItems = [{ id: '1', name: '중복' }];
   await assert.rejects(readTripBackup(new Blob([JSON.stringify(backup)])), /중복/);
+});
+
+test('old joined backups are restored independently of the live link, even when sharedId was removed', async () => {
+  const old = { ...base, id: 'shared-11111111-2222-4333-8444-555555555555', localOnly: true };
+  const { data, digest } = await readTripBackup(new Blob([JSON.stringify(old)]));
+  assert.equal(data.id, undefined);
+  assert.equal(data.localOnly, undefined);
+  assert.deepEqual(planTripRestore(data, digest, [old], null), { kind: 'new', id: 'import-' + digest });
 });

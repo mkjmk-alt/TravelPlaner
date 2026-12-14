@@ -1,15 +1,10 @@
+import { privateBackupTrip } from './tripWorkflow.js';
 import { canonicalSyncJson } from './sync/legacyUserStateImporter.js';
 
 export const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validID = id => (typeof id === 'string' && id.trim().length > 0) || Number.isSafeInteger(id);
-
-function privateTrip(value) {
-  const trip = { ...value };
-  for (const key of ['sharedId', 'sharedManagementToken', 'localOnly']) delete trip[key];
-  return trip;
-}
 
 export async function readTripBackup(file) {
   if (file.size > MAX_BACKUP_BYTES) throw new Error('20 MiB 이하의 여행 백업을 선택해주세요.');
@@ -75,7 +70,7 @@ export async function readTripBackup(file) {
     data.startDate ||= new Date(Date.parse(data.endDate) - duration).toISOString().slice(0, 10);
     data.endDate ||= new Date(Date.parse(data.startDate) + duration).toISOString().slice(0, 10);
   }
-  return { digest, data: privateTrip(data) };
+  return { digest, data: privateBackupTrip(data) };
 }
 
 export function planTripRestore(data, digest, trips, receiptID) {
@@ -87,6 +82,6 @@ export function planTripRestore(data, digest, trips, receiptID) {
   }
   const original = lookup(originalID);
   if (!original) return { kind: 'new', id: originalID };
-  if (canonicalSyncJson(privateTrip(original)) === canonicalSyncJson(data)) return { kind: 'existing', id: original.id };
+  if (canonicalSyncJson(privateBackupTrip(original)) === canonicalSyncJson(data)) return { kind: 'existing', id: original.id };
   return { kind: 'conflict' };
 }

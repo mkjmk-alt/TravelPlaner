@@ -75,3 +75,16 @@ test('purchase simulation can be checked before a billing key is configured', as
   assert.equal(blocked.status, 503);
   assert.equal(blocked.calls.length, 0);
 });
+
+test('legacy clients get a no-route response before quota reservation when an endpoint is in Korea', async () => {
+  for (const travelMode of ['DRIVING', 'WALKING']) {
+    const body = { origin: { lat: 37.5759, lng: 126.9768 }, destination: { lat: 37.572, lng: 126.975 }, travelMode };
+    for (const leg of [body, { ...body, origin: segment.origin }, { ...body, destination: segment.destination }]) {
+      const result = await request({ body: leg });
+      assert.equal(result.status, 404);
+      assert.equal(result.data.code, 'NO_ROUTE');
+      assert.equal(result.calls.length, 1);
+      assert.match(result.calls[0].url, /auth\/v1\/user$/);
+    }
+  }
+});

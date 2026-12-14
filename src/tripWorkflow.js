@@ -1,3 +1,26 @@
+export function isCollaborativeCopy(trip) {
+  return Boolean(trip?.sharedId && (trip.sharedSourceTripID != null || trip.id === 'shared-' + trip.sharedId));
+}
+
+export function tripDisplayTitle(trip) {
+  return isCollaborativeCopy(trip) ? '공동 편집본 · ' + trip.name : trip?.name;
+}
+
+export function removeShareMetadata(trip) {
+  const local = { ...trip };
+  for (const field of ['sharedId', 'sharedManagementToken', 'sharedSourceTripID', 'shareMode']) delete local[field];
+  return local;
+}
+
+// Older backups could retain a link code in the ID even without sharedId.
+export function privateBackupTrip(trip) {
+  const copy = removeShareMetadata(trip);
+  delete copy.localOnly;
+  if ((trip.sharedId && trip.id === 'shared-' + trip.sharedId) ||
+      /^shared-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(trip.id)) delete copy.id;
+  return copy;
+}
+
 function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
   const date = new Date(value);

@@ -43,3 +43,14 @@ test('attachment names and UUIDs must be portable to the native file store', () 
   assert.throws(() => restore([{ ...file, id: 'invalid' }]));
   assert.throws(() => restore([file, { ...file, id: file.id.toUpperCase() }]));
 });
+
+test('joined backup omits the link code inside the trip ID but private sync retains it', () => {
+  const copy = { ...trip, id: 'shared-code', sharedId: 'code', sharedSourceTripID: 'original', shareMode: 'collaborative' };
+  const backup = portableTrip(copy, []);
+  for (const field of ['id', 'sharedId', 'sharedManagementToken', 'sharedSourceTripID', 'shareMode']) {
+    assert.equal(backup[field], undefined);
+  }
+  assert.equal(getPrivateCloudTrip(copy).id, copy.id);
+  assert.equal(getPrivateCloudTrip(copy).sharedId, 'code');
+  assert.equal(portableTrip({ ...trip, sharedId: 'code' }, []).id, trip.id);
+});

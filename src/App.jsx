@@ -18,7 +18,7 @@ import { getGooglePlaceID } from './placeBusinessDetails.js';
 import ItineraryRowMenu from './ItineraryRowMenu.jsx';
 import TripRequiredEmptyState from './TripRequiredEmptyState';
 import TripHomeActions from './TripHomeActions';
-import { groupTripsByStatus } from './tripWorkflow.js';
+import { groupTripsByStatus, isCollaborativeCopy, removeShareMetadata, tripDisplayTitle } from './tripWorkflow.js';
 import AiItineraryImportDialog from './AiItineraryImportDialog';
 import { getJournalEntries, getTravelDetails } from './travelMemory';
 import { calculateSettlement, createExpensePayerSelection, getNextExpensePayerIndex, normalizeExpenseParticipants, normalizeSettlementParticipants } from './expenseSettlement';
@@ -550,18 +550,12 @@ const getComparableTrip = (trip) => {
 
 const getShareableTrip = (trip) => {
   const shareableTrip = tripWithoutMedia(trip);
-  if (shareableTrip.sharedSourceTripID) shareableTrip.id = shareableTrip.sharedSourceTripID;
+  if (isCollaborativeCopy(trip) && trip.sharedSourceTripID != null) shareableTrip.id = trip.sharedSourceTripID;
+  if (!trip.sharedId && trip.sharedSourceTripID != null) delete shareableTrip.shareMode;
   delete shareableTrip.sharedSourceTripID;
   delete shareableTrip.sharedId;
   delete shareableTrip.sharedManagementToken;
   return shareableTrip;
-};
-
-const removeShareMetadata = (trip) => {
-  const localTrip = { ...(trip || {}) };
-  delete localTrip.sharedId;
-  delete localTrip.sharedManagementToken;
-  return localTrip;
 };
 
 const preserveLocalShareMetadata = (trip, localTrip) => {
@@ -570,7 +564,7 @@ const preserveLocalShareMetadata = (trip, localTrip) => {
   if (localTrip?.sharedManagementToken) {
     nextTrip.sharedManagementToken = localTrip.sharedManagementToken;
   }
-  if (localTrip?.sharedSourceTripID) {
+  if (isCollaborativeCopy(localTrip) && localTrip.sharedSourceTripID != null) {
     nextTrip.id = localTrip.id;
     nextTrip.sharedSourceTripID = localTrip.sharedSourceTripID;
   }
@@ -3552,9 +3546,7 @@ function App() {
   const duplicateTrip = (trip) => {
     if (!trip) return;
     const duplicateId = getTimestamp().toString();
-    const tripWithoutShare = { ...trip };
-    delete tripWithoutShare.sharedId;
-    delete tripWithoutShare.sharedManagementToken;
+    const tripWithoutShare = removeShareMetadata(trip);
     const duplicate = {
       ...tripWithoutShare,
       id: duplicateId,
@@ -5588,7 +5580,7 @@ function App() {
                       title={activeTrip?.sharedId ? "공유 링크 복사" : "친구 초대하기"}
                     >
                       {copiedId === activeTrip?.id ? <Check size={14} color="#10b981" /> : (activeTrip?.sharedId ? <Users size={14} /> : <Share2 size={14} />)}
-                      {copiedId === activeTrip?.id ? "복사됨" : (activeTrip?.sharedId ? "공유 중" : "초대")}
+                      {copiedId === activeTrip?.id ? "복사됨" : (activeTrip?.sharedId ? (isCollaborativeCopy(activeTrip) ? "공동 편집본" : "공유 중") : "초대")}
                     </button>
                     {activeTrip?.sharedId && (activeTrip?.sharedManagementToken || session?.user?.id) && (
                       <button
@@ -5652,7 +5644,7 @@ function App() {
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
                 <div className="mobile-context-copy">
-                  <small>{activeTrip?.name || '내 여행'}</small>
+                  <small>{tripDisplayTitle(activeTrip) || '내 여행'}</small>
                   <strong>{viewMode === 'itinerary' ? '내 일정' : viewMode === 'budget' ? '예산 및 지출' : '여행 기록'}</strong>
                 </div>
               </div>
@@ -5749,7 +5741,7 @@ function App() {
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%', gap: '12px' }}>
                               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px', flex: 1, minWidth: 0 }}>
                                 <h3 style={{ fontSize: '18px', fontWeight: '900', color: '#111827', margin: 0, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {trip.name}
+                                  {tripDisplayTitle(trip)}
                                 </h3>
                               </div>
                               
@@ -6233,7 +6225,10 @@ function App() {
               activeTrip ? (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '24px' }}>
-                  <h2 className="menu-section-title">예산 및 지출</h2>
+                  <div className="budget-trip-context">
+                    <h2 className="menu-section-title">예산 및 지출</h2>
+                    <p>{tripDisplayTitle(activeTrip)}</p>
+                  </div>
                   <button type="button" onClick={() => exportBudgetAsCsv(activeTrip)} aria-label="예산 CSV 내보내기" title="예산 CSV 내보내기" style={{ display: 'flex', alignItems: 'center', gap: '5px', padding: '8px 11px', border: 'none', borderRadius: '12px', backgroundColor: '#ecfdf5', color: '#059669', fontSize: '11px', fontWeight: '900', cursor: 'pointer' }}><FileText size={14} /> CSV</button>
                 </div>
 
@@ -6621,7 +6616,7 @@ function App() {
                         <span className="mobile-more-item-icon is-blue"><Calendar size={17} /></span>
                         <span className="mobile-more-item-copy">
                           <strong>내 일정</strong>
-                          <small>{activeTrip.name}의 일정을 확인하고 편집합니다.</small>
+                          <small>{tripDisplayTitle(activeTrip)}의 일정을 확인하고 편집합니다.</small>
                         </span>
                         <ChevronRight size={16} aria-hidden="true" />
                       </button>
@@ -6650,7 +6645,7 @@ function App() {
                         <span className="mobile-more-item-icon is-slate"><Clipboard size={17} /></span>
                         <span className="mobile-more-item-copy">
                           <strong>여행 관리</strong>
-                          <small>{activeTrip.name} · 준비물, 항공·숙소, 데이터 백업</small>
+                          <small>{tripDisplayTitle(activeTrip)} · 준비물, 항공·숙소, 데이터 백업</small>
                         </span>
                         {showTripManagement ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
                       </button>

@@ -237,9 +237,9 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
                   path={segment.path}
                   options={{
                     strokeColor: routeColor(segment),
-                    strokeOpacity: segment.kind === 'bridge' ? 0.25 : 0.85,
+                    strokeOpacity: segment.fallback ? 0 : segment.kind === 'bridge' ? 0.25 : 0.85,
                     strokeWeight: segment.kind === 'bridge' ? 2 : showFullRoute ? 5 : 4,
-                    icons: [...(segment.kind === 'bridge' ? [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.6, scale: 3 }, offset: '0', repeat: '15px' }] : []), {
+                    icons: [...(segment.fallback || segment.kind === 'bridge' ? [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.6, scale: 3 }, offset: '0', repeat: '15px' }] : []), {
                       icon: {
                         path: window.google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
                         scale: 3,
@@ -254,7 +254,7 @@ export default function MapPane({ mapData = {}, mapView = {}, actions = {}, form
                 />
           ))}
 
-          {window.google && showFullRoute && routeGroups.filter(group => group.kind === 'day').map(group => (
+          {window.google && showFullRoute && routeGroups.filter(group => group.kind === 'day' && !group.continuation).map(group => (
                 <CustomMapMarker
                   key={`day-label-${group.id}`}
                   position={group.points[0]}

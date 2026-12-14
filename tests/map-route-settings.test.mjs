@@ -112,3 +112,16 @@ test('makes an unselected day visible in the collapsed route setting', () => {
   }));
   assert.match(markup, /일차 선택 필요/);
 });
+
+test('Korean legs show usable directions without login, quota warnings or a false success', () => {
+  function KoreanFeedback() {
+    const settings = { mode: 'road', travelMode: 'WALKING' };
+    const groups = [{ id: 'day-1', points: [{ lat: 37.5759, lng: 126.9768 }, { lat: 37.572, lng: 126.975 }] }];
+    const routeState = useItineraryRoadRoutes({ groups, settings, isReady: true, session: null });
+    return React.createElement(ItineraryRouteSettings, { settings, routeState });
+  }
+  const markup = renderToStaticMarkup(React.createElement(KoreanFeedback));
+  assert.match(markup, /카카오맵에서 도보 길찾기/);
+  assert.match(markup, /map.kakao.com\/link\/by\/walk/);
+  assert.doesNotMatch(markup, /로그인|구간을 연결했|다시 시도|장소를 2개/);
+});

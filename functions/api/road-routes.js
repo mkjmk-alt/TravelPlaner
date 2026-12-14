@@ -1,3 +1,5 @@
+import { isKoreanRoutePoint } from '../../src/koreaRoutes.js';
+
 const json = (data, status = 200) => Response.json(data, {
   status, headers: { 'cache-control': 'no-store' }
 });
@@ -63,6 +65,10 @@ export async function handleRoadRoutes({ request, env }, fetcher = fetch) {
       ? json({ code: 'LOGIN_REQUIRED' }, 401) : json({ code: 'UNAVAILABLE' }, 503);
     const { id } = await userResponse.json();
     if (!uuid.test(id)) return json({ code: 'LOGIN_REQUIRED' }, 401);
+    // Older app builds still send unsupported legs. Stop before reserving quota.
+    if (method === 'POST' && (isKoreanRoutePoint(body.origin) || isKoreanRoutePoint(body.destination))) {
+      return json({ code: 'NO_ROUTE', reason: 'KR_DIRECTIONS_UNAVAILABLE' }, 404);
+    }
     const canTest = id.toLowerCase() === env.TRIPPLOT_PURCHASE_TEST_USER_ID?.trim().toLowerCase();
     if (method === 'PATCH' && !canTest) return json({ code: 'FORBIDDEN' }, 403);
 
@@ -99,7 +105,7 @@ export async function handleRoadRoutes({ request, env }, fetcher = fetch) {
       body: JSON.stringify({
         origin: waypoint(body.origin), destination: waypoint(body.destination),
         travelMode: body.travelMode === 'WALKING' ? 'WALK' : 'DRIVE',
-        polylineQuality: 'HIGH_QUALITY'
+        languageCode: 'ko', polylineQuality: 'HIGH_QUALITY'
       }),
       signal: AbortSignal.timeout(12000)
     });

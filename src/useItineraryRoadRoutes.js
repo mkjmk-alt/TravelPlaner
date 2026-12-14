@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { createAccountRoadRouteResolver, getRouteSegmentCount, resolveRoadRouteGroups } from './itineraryRoutes';
+import { createAccountRoadRouteResolver, getRouteSegmentCount, koreanRouteLinks, resolveRoadRouteGroups } from './itineraryRoutes';
 
 export default function useItineraryRoadRoutes({ groups, settings, isReady, session }) {
   const accountID = session?.access_token && session.user?.id;
   const resolver = useMemo(() => createAccountRoadRouteResolver(accountID), [accountID]);
   const [snapshot, setSnapshot] = useState(null);
   const [retry, setRetry] = useState(0);
-  const total = getRouteSegmentCount(groups);
+  const externalRoutes = useMemo(() => settings.mode === 'road'
+    ? koreanRouteLinks(groups, settings.travelMode) : [], [groups, settings.mode, settings.travelMode]);
+  const total = getRouteSegmentCount(groups) - externalRoutes.length;
   const requestKey = settings.mode === 'road' && total > 0
     ? JSON.stringify({ groups, travelMode: settings.travelMode })
     : '';
@@ -43,6 +45,7 @@ export default function useItineraryRoadRoutes({ groups, settings, isReady, sess
     error: guest ? 'login' : current?.error || null,
     status: guest ? 'error' : !requestKey || !isReady ? 'idle' : !current ? 'loading' : current.error ? 'error' : 'ready',
     total,
+    externalRoutes,
     requestKey,
     retry,
     onRetry: () => setRetry(value => value + 1)

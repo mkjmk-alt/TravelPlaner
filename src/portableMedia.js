@@ -1,3 +1,5 @@
+import { privateBackupTrip } from './tripWorkflow.js';
+
 // Private media lives outside trip records. Compound keys preserve numeric vs string item IDs.
 const photoLimit = 2.5 * 1024 * 1024;
 const fileLimit = 20 * 1024 * 1024;
@@ -121,10 +123,7 @@ export function getPrivateCloudTrip(trip) {
 }
 
 export function portableTrip(trip, records) {
-  const backup = tripWithoutMedia(trip);
-  delete backup.sharedId;
-  delete backup.sharedManagementToken;
-  delete backup.localOnly;
+  const backup = privateBackupTrip(tripWithoutMedia(trip));
   const photos = new Map(records.filter(row => row.kind === 'photo').map(row => [row.owner, row.url]));
   backup.journalEntries?.forEach((entry, index) => {
     const url = photos.get(entry.id) || trip.journalEntries[index].imageDataUrl;

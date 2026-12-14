@@ -3098,7 +3098,19 @@ body {
 .itinerary-route-dialog-footer { flex-shrink: 0; margin-top: 16px; }
 .itinerary-route-dialog-footer button { width: 100%; min-height: 44px; border: 0; border-radius: 12px; background: #2563eb; color: white; font: inherit; font-size: 13px; font-weight: 900; cursor: pointer; }
 .itinerary-route-range { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 16px; }
+.budget-trip-context { min-width: 0; overflow-wrap: anywhere; }
+.budget-trip-context p { margin: 4px 0 0; color: #475569; font-size: 13px; font-weight: 600; }
 .itinerary-route-notice { margin-top: 10px; }
+.korea-directions details { margin-top: 6px; }
+.korea-directions summary { cursor: pointer; font-weight: 800; padding: 6px 0; }
+.korea-directions a {
+  display: block;
+  padding: 10px 4px;
+  color: #184ba8;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  border-top: 1px solid #cbdff7;
+}
 .itinerary-route-notice .map-route-feedback-content { margin-top: 0; }
 
 .map-route-settings-heading {

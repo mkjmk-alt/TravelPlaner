@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { isKoreanRoutePoint } from '../src/koreaRoutes.js';
 import {
   normalizeRouteSettings,
   getRoutePoint,
+  getDisplayedRoutes,
+  koreanRouteLinks,
   buildItineraryRouteGroups,
   createRoadRouteResolver,
   resolveRoadRouteGroups
@@ -123,4 +126,69 @@ test('stops old itinerary work when it is cancelled', async () => {
     }
   }), { name: 'AbortError' });
   assert.ok(calls <= 2);
+});
+
+test('offshore islands and northern domestic stops use Korean directions', () => {
+  const points = [
+    [37.97, 124.68], [37.83, 124.71], [34.69, 125.2], [34.88, 125.41],
+    [37.24, 131.87], [37.49, 130.9], [33.117, 126.27], [33.96, 126.3],
+    [37.91, 126.75], [38.37, 128.16], [38.58, 128.37]
+  ];
+  for (const [lat, lng] of points) assert.ok(isKoreanRoutePoint({ lat, lng }), [lat, lng].join(','));
+  for (const [lat, lng] of [[34.7, 129.4], [33.59, 130.4], [37.97, 126.55]]) {
+    assert.equal(isKoreanRoutePoint({ lat, lng }), false);
+  }
+});
+
+test('Korean walking and driving legs use external links without sending a request or user labels', async () => {
+  const stops = [{ lat: 37.5759, lng: 126.9768, name: '출발 장소' }, { lat: 37.572, lng: 126.975, name: '도착 장소' }];
+  const groups = buildItineraryRouteGroups({ itinerary: [{ day: 1, items: stops }], activeDay: 1 });
+  const [link] = koreanRouteLinks(groups, 'WALKING');
+  assert.equal(link.from, stops[0].name);
+  assert.equal(link.to, stops[1].name);
+  assert.equal(decodeURI(link.url), 'https://map.kakao.com/link/by/walk/출발,37.5759,126.9768/도착,37.572,126.975');
+  assert.match(koreanRouteLinks(groups, 'DRIVING')[0].url, /by\/car\//);
+  let calls = 0;
+  await resolveRoadRouteGroups({ groups, resolveRoute: async () => { calls++; } });
+  assert.equal(calls, 0);
+  assert.equal(getDisplayedRoutes(groups, 'road', [])[0].fallback, true);
+});
+
+test('Korean, international and Japanese legs only request supported routes', async () => {
+  const jeju = { lat: 33.5, lng: 126.5 };
+  const busan = { lat: 35.18, lng: 129.07 };
+  const tsushima = { lat: 34.65, lng: 129.46 };
+  const groups = [{ id: 'day-1', points: [jeju, busan, tsushima, a, b] }];
+  const links = koreanRouteLinks(groups, 'WALKING');
+  assert.equal(links.length, 2);
+  assert.equal(links[1].url, null);
+  const calls = [];
+  const result = await resolveRoadRouteGroups({ groups, resolveRoute: async (origin, destination) => {
+    calls.push([origin, destination]);
+    return { path: [origin, destination] };
+  } });
+  assert.deepEqual(calls, [[tsushima, a], [a, b]]);
+  assert.equal(result.segments.length, 2);
+  assert.deepEqual(getDisplayedRoutes(groups, 'road', result.segments).map(route => !!route.fallback), [true, true, false, false]);
+});
+
+test('missing coordinates break routes without creating a chargeable shortcut', async () => {
+  const itinerary = [{ day: 1, items: [a, {}, b, c, {}] }, { day: 2, items: [a, b] }];
+  const groups = buildItineraryRouteGroups({ itinerary, showFullRoute: true });
+  const paths = getDisplayedRoutes(groups, 'straight', []).map(route => route.path);
+  assert.deepEqual(paths, [[b, c], [a, b]]);
+  assert.equal(groups[1].continuation, true);
+});
+
+test('walking notices appear only for actual paths, with provider messages displayed once', async () => {
+  const resolveRoute = async (from, to) => ({ path: [from, to], warnings: [' 안내 ', '안내', ''] });
+  const groups = [{ id: 'day', points: [a, b, c] }];
+  const walking = await resolveRoadRouteGroups({ groups, resolveRoute, travelMode: 'WALKING' });
+  assert.match(walking.warnings[0], /보행로/);
+  assert.deepEqual(walking.warnings.slice(1), ['안내']);
+  assert.deepEqual((await resolveRoadRouteGroups({ groups, resolveRoute })).warnings, ['안내']);
+  const gap = [{ id: 'gap', points: [a, null, c] }];
+  const missing = await resolveRoadRouteGroups({ groups: gap, resolveRoute, travelMode: 'WALKING' });
+  assert.deepEqual(missing.warnings, []);
+  assert.equal(missing.total, 0);
 });

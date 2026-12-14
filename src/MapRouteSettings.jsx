@@ -49,7 +49,8 @@ export function MapRouteOptions({ settings, onChange }) {
 
 export function RouteFeedback({ routeState, settings, onChange, isReserve, hasSelectedDay = true, showFullRoute = false, showConfirm = false, onConfirm }) {
   if (settings.mode !== 'road') return null;
-  const { status, total, failures, warnings, error, onRetry } = routeState;
+  const { status, total, failures, warnings, error, onRetry, externalRoutes = [] } = routeState;
+  const links = externalRoutes.filter(route => route.url);
   const message = status === 'loading'
     ? `일정 순서대로 ${total}개 구간의 길을 찾고 있어요.`
     : status === 'idle' && total > 0
@@ -64,6 +65,7 @@ export function RouteFeedback({ routeState, settings, onChange, isReserve, hasSe
     ? '실제 길을 불러오지 못한 구간은 직선으로 연결합니다.'
     : failures.length
     ? `${failures.length}개 구간은 길을 찾지 못해 직선으로 연결했어요.`
+    : !total && externalRoutes.length ? ''
     : !total
     ? isReserve ? '예비 목록에는 연결 경로를 표시하지 않습니다.'
       : !hasSelectedDay && !showFullRoute ? '일차 제목을 선택하거나 표시 범위를 전체 일정으로 변경해주세요.'
@@ -71,7 +73,20 @@ export function RouteFeedback({ routeState, settings, onChange, isReserve, hasSe
     : `일정 순서대로 ${total}개 구간을 연결했어요.`;
   return (
     <div className={`map-route-feedback-content${error || failures.length ? ' is-warning' : ''}`} role="status" aria-live="polite">
-      <p>{status === 'loading' && <span className="map-route-spinner" aria-hidden="true" />}{message}</p>
+      {message && <p>{status === 'loading' && <span className="map-route-spinner" aria-hidden="true" />}{message}</p>}
+      {externalRoutes.length > 0 && (
+        <div className="korea-directions">
+          <p>한국을 지나는 {externalRoutes.length}개 구간은 Google 길찾기가 지원되지 않아 점선으로 표시합니다. 조회 한도는 차감되지 않습니다.</p>
+          {links.length > 0 && (
+            <details open={links.length <= 2}>
+              <summary>카카오맵에서 {settings.travelMode === 'WALKING' ? '도보' : '자동차'} 길찾기</summary>
+              {links.map(link => <a key={link.id} href={link.url} target="_blank" rel="noopener noreferrer">
+                {link.from} → {link.to} ↗
+              </a>)}
+            </details>
+          )}
+        </div>
+      )}
       {warnings.length > 0 && <ul className="map-route-warnings">{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
       {(error || failures.length > 0) && (
         <div className="map-route-feedback-actions">
@@ -142,6 +157,7 @@ export default function ItineraryRouteSettings({ settings, onChange, routeState,
     status: routeState.status,
     total: routeState.total,
     failures: routeState.failures,
+    externalRoutes: routeState.externalRoutes,
     warnings: routeState.warnings,
     error: routeState.error,
     mode: settings.mode,
@@ -149,7 +165,7 @@ export default function ItineraryRouteSettings({ settings, onChange, routeState,
     isReserve
   });
   const needsFeedback = Boolean(settings.mode === 'road' && (
-    routeState.status === 'loading' || routeState.error || routeState.failures.length || routeState.warnings.length
+    routeState.status === 'loading' || routeState.externalRoutes?.length || routeState.error || routeState.failures.length || routeState.warnings.length
   ));
   return (
     <div className="itinerary-route-heading">

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupTripsByStatus } from '../src/tripWorkflow.js';
+import { groupTripsByStatus, isCollaborativeCopy, removeShareMetadata, tripDisplayTitle } from '../src/tripWorkflow.js';
 
 test('trip groups show in-progress trips, upcoming departures, past trips and undated trips in order', () => {
   const trips = [
@@ -21,4 +21,15 @@ test('trip groups show in-progress trips, upcoming departures, past trips and un
     ['past', ['recent', 'older']],
     ['unknown', ['invalid']]
   ]);
+});
+
+test('identifies a collaborative copy without renaming its source or retaining linkage when duplicated', () => {
+  const original = { id: 'owner', name: '같은 여행' };
+  const copy = { ...original, id: 'shared-code', sharedId: 'code', sharedSourceTripID: 'owner', shareMode: 'collaborative' };
+  assert.equal(tripDisplayTitle(original), original.name);
+  assert.equal(tripDisplayTitle(copy), '공동 편집본 · 같은 여행');
+  assert.equal(isCollaborativeCopy({ ...original, sharedId: 'code' }), false);
+  assert.equal(isCollaborativeCopy({ ...original, sharedSourceTripID: 'old' }), false);
+  assert.deepEqual(removeShareMetadata(copy), { id: 'shared-code', name: original.name });
+  assert.equal(copy.sharedId, 'code');
 });
