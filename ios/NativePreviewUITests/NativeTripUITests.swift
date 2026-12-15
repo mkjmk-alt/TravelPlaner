@@ -30,6 +30,93 @@ final class NativeTripUITests: XCTestCase {
         app.buttons["openSharedTrip"].tap()
     }
 
+    private func openTeamFixture() throws -> XCUIApplication {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TRIPPLOT_TEAM_FIXTURE"] == "127.0.0.1:19476",
+                          "Requires a dedicated simulator and the local team database.")
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["더보기"].tap()
+        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "계정 및 동기화")).firstMatch.tap()
+        let email = app.textFields["nativeAccountEmail"]
+        if email.waitForExistence(timeout: 3) {
+            email.tap()
+            email.typeText("test@example.invalid")
+            let password = app.secureTextFields["nativeAccountPassword"]
+            password.tap()
+            password.typeText("fixture-only\n")
+            app.buttons["nativeAccountSubmit"].tap()
+            XCTAssertTrue(app.buttons["nativeAccountDelete"].waitForExistence(timeout: 8))
+        }
+        app.terminate()
+        app.launch()
+        app.tabBars.buttons["내 여행"].tap()
+        app.buttons["sharedTrips"].tap()
+        XCTAssertTrue(app.buttons["openTeamTrip"].waitForExistence(timeout: 8))
+        app.buttons["openTeamTrip"].tap()
+        return app
+    }
+
+    func testTeamFixtureEditThenReopen() throws {
+        let app = try openTeamFixture()
+        let team = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Osaka QA")).firstMatch
+        XCTAssertTrue(team.waitForExistence(timeout: 8))
+        team.tap()
+        let add = app.buttons["일정 추가"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let name = app.textFields["장소 이름"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        let text = "Park" + String(UUID().uuidString.prefix(6))
+        name.typeText(text)
+        app.buttons["saveTeamEntry"].tap()
+        let saved = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        app.buttons["teamTripList"].tap()
+        XCTAssertTrue(team.waitForExistence(timeout: 8))
+        team.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+    }
+
+    func testTeamFixtureOfflineJoinAndPermissionRecovery() throws {
+        let invite = ProcessInfo.processInfo.environment["TRIPPLOT_TEAM_TEST_INVITE"]
+        try XCTSkipUnless(invite != nil, "Requires the local team permission fixture.")
+        let app = try openTeamFixture()
+        let code = app.textFields["일회용 초대 코드"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8))
+        code.tap()
+        code.typeText(try XCTUnwrap(invite))
+        app.buttons["코드로 참여"].tap()
+        let add = app.buttons["일정 추가"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        app.buttons["teamTripList"].tap()
+        // The fixture rejects listing after join, so this must come from the device.
+        let group = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Approval QA")).firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 8))
+        group.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let name = app.textFields["장소 이름"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("HoldPark")
+        app.buttons["saveTeamEntry"].tap()
+        // The first write is denied. Wait through polling after the fixture restores access.
+        let approve = app.buttons["resendTeamChange"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 14))
+        app.terminate()
+        let reopened = try openTeamFixture()
+        XCTAssertTrue(group.waitForExistence(timeout: 8))
+        group.tap()
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        let saved = reopened.buttons.containing(NSPredicate(format: "label CONTAINS %@", "HoldPark")).firstMatch
+        XCTAssertFalse(saved.waitForExistence(timeout: 6))
+        XCTAssertTrue(approve.exists)
+        approve.tap()
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        XCTAssertTrue(approve.waitForNonExistence(timeout: 5))
+    }
+
     func testFixtureReadOnlyJoinAndReopen() throws {
         let app = try launchSharingFixture()
         app.tabBars.buttons["내 여행"].tap()

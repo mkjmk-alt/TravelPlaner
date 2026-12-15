@@ -16,6 +16,7 @@
 		15BE74CFB2E094246B6AAF5A /* TripEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFF3746BF95CF010498AB0AA /* TripEditorView.swift */; };
 		15ECB9770B0A716AC0F27F18 /* NativeAccountService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FADDE6DD3F782DE8BD603E63 /* NativeAccountService.swift */; };
 		F377650821AD457BA7658320 /* NativeTripSharingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A83B97EE552E495898A41401 /* NativeTripSharingView.swift */; };
+		B48CFFE27D314525AC31B67A /* NativeTeamTripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9126D122EE2249B69394A20A /* NativeTeamTripView.swift */; };
 		2978051EBDC55C4486C68B24 /* GoogleMaps in Frameworks */ = {isa = PBXBuildFile; productRef = C135D3B6953AD5F7C61EE4EE /* GoogleMaps */; };
 		2C7521AB2383980927738EA3 /* NativeTripStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EC4D6A58B557A1D158FF64E /* NativeTripStore.swift */; };
 		2DB00C6EA62176E7AC744DA6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 322CCCFB6536D4D44DEEC671 /* Assets.xcassets */; };
@@ -141,6 +142,7 @@
 		EDD7EA4149F3B6BF52C259F9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		FADDE6DD3F782DE8BD603E63 /* NativeAccountService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAccountService.swift; sourceTree = "<group>"; };
 		A83B97EE552E495898A41401 /* NativeTripSharingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTripSharingView.swift; sourceTree = "<group>"; };
+		9126D122EE2249B69394A20A /* NativeTeamTripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTeamTripView.swift; sourceTree = "<group>"; };
 		FE723B0C1EBB5F66FF7C24B5 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		FF04ADB524AC74B46EF167B1 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -208,6 +210,7 @@
 				1BBC948E9B6C666F6FACD6C5 /* ItineraryView.swift */,
 				FADDE6DD3F782DE8BD603E63 /* NativeAccountService.swift */,
 				A83B97EE552E495898A41401 /* NativeTripSharingView.swift */,
+				9126D122EE2249B69394A20A /* NativeTeamTripView.swift */,
 				4736A5CF6FE6BCB951F77994 /* NativeAccountSync.swift */,
 				1283D86C40DA4F957661B3C7 /* NativeAccountView.swift */,
 				B7C2A4F890D13E675B2A4C19 /* NativeDesignSystem.swift */,
@@ -461,6 +464,7 @@
 				05FB19C5A3A80946D274E202 /* MapConfiguration.swift in Sources */,
 				15ECB9770B0A716AC0F27F18 /* NativeAccountService.swift in Sources */,
 				F377650821AD457BA7658320 /* NativeTripSharingView.swift in Sources */,
+				B48CFFE27D314525AC31B67A /* NativeTeamTripView.swift in Sources */,
 				F86EE1F3A8A5C6F92DFE4D5C /* NativeAccountSync.swift in Sources */,
 				10BCDDFDDE0605447A5CDAD2 /* NativeAccountView.swift in Sources */,
 				B3162122C53A46032261EE4D /* NativeMapPane.swift in Sources */,

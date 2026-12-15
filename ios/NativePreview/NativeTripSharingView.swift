@@ -17,6 +17,7 @@ struct NativeTripSharingView: View {
     let scope: String
     let tripID: String?
     @AppStorage private var bookmarks: Data
+    @State private var showTeam = false
     @State private var input = ""
     @State private var links: [String: PublishedTripLink] = [:]
     @State private var joined: JoinedItinerary?
@@ -36,6 +37,13 @@ struct NativeTripSharingView: View {
 
     var body: some View {
         Form {
+            if account.userID == scope {
+                Section("공동 여행") {
+                    Button("공동 여행 열기") { showTeam = true }
+                        .accessibilityIdentifier("openTeamTrip")
+                    Text("초대 코드로 참여하고, 일정과 공동 경비를 함께 관리하세요. 내 메모와 내 지출은 나만 볼 수 있어요.").font(.footnote)
+                }
+            }
             if let tripID, let trip = store.trips.first(where: { $0.id == tripID }) {
                 Section("일정 공유") {
                     Text(trip.name)
@@ -48,7 +56,7 @@ struct NativeTripSharingView: View {
                             publish(trip, collaborative: false)
                         }
                         .disabled(trip.raw["localOnly"] as? Bool == true)
-                        Button("공동 편집 링크 만들기") { publish(trip, collaborative: true) }
+                        Button("기존 방식으로 공동 편집 링크 만들기") { publish(trip, collaborative: true) }
                             .disabled(trip.raw["localOnly"] as? Bool == true)
                         Text("공동 편집 링크를 가진 사람은 공유된 일정의 장소와 시간을 편집할 수 있어요.")
                             .font(.footnote)
@@ -112,6 +120,9 @@ struct NativeTripSharingView: View {
             }
             Button("취소", role: .cancel) {}
         } message: { _ in Text("서버의 공유 사본이 삭제됩니다. 내 여행은 보관돼요.") }
+        .sheet(isPresented: $showTeam) {
+            NativeTeamTripView(scope: scope, source: store.trips.first(where: { $0.id == tripID }))
+        }
         .sheet(item: $joined) { value in
             SharedScheduleView(initial: value.itinerary, scope: scope)
         }
