@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "team:preview": "node scripts/team-preview.mjs",
+    "test:team": "node scripts/test-team.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "native:security": "node scripts/validate-native-security.mjs",

@@ -159,7 +159,7 @@ test('patches trip data and its server timestamp for the exact shared id', async
   };
   try {
     const response = await onRequestPatch({
-      request: makeRequest('PATCH', { id: tripId, body: { trip_data: tripData } }),
+      request: makeRequest('PATCH', { id: tripId, body: { trip_data: tripData, expected_updated_at: '2026-09-01T00:00:00Z' } }),
       env
     });
     assert.equal(response.status, 200);
@@ -307,4 +307,15 @@ test('returns 404 when the exact shared trip does not exist', async () => {
 test('allows only GET, POST, PATCH, and DELETE on the endpoint', async () => {
   const response = await onRequest({ request: makeRequest('PUT') });
   assert.equal(response.status, 405);
+});
+
+test('requires a saved baseline before a legacy shared edit can write', async () => {
+  const old = globalThis.fetch;
+  let writes = 0;
+  globalThis.fetch = async () => { writes++; return jsonResponse([]); };
+  try {
+    const request = makeRequest('PATCH', { id: tripId, body: { trip_data: tripData } });
+    assert.equal((await onRequestPatch({ request, env })).status, 428);
+    assert.equal(writes, 0);
+  } finally { globalThis.fetch = old; }
 });

@@ -50,6 +50,7 @@ import ExpenseDialog from './ExpenseDialog.jsx';
 import './index.css';
 
 // --- CONFIGURATION ---
+const TeamBoard = lazy(() => import('./TeamBoard.jsx'));
 const LazyMapPane = lazy(() => import('./MapPane.jsx'));
 const LazySavedPlacesMapLoader = lazy(() => import('./MapPane.jsx').then(module => ({ default: module.SavedPlacesMapLoader })));
 const LazyTravelMemoryPanel = lazy(() => import('./TravelMemoryPanel.jsx'));
@@ -529,6 +530,14 @@ const sortSyncValue = (value) => {
     return sorted;
   }, {});
 };
+
+async function teamRequest(action, input) {
+  const { data, error } = await supabase.rpc('tripplot_team', { p_action: action, p_input: input });
+  if (error || !data) throw new Error(error?.code === 'PGRST202'
+    ? '공동 여행 서버가 아직 준비되지 않았습니다.'
+    : '공동 여행 연결을 확인하세요. 미전송 변경은 기기에 보관됩니다.');
+  return data;
+}
 
 const getComparableTrip = (trip) => {
   const comparableTrip = { ...(trip || {}) };
@@ -1483,6 +1492,7 @@ function App() {
   const [syncStatus, setSyncStatus] = useState('saved');
   const [showShareToast, setShowShareToast] = useState(false);
   const [hasTriggeredToast, setHasTriggeredToast] = useState(false);
+  const [teamSource, setTeamSource] = useState(null);
   const [showJoinTripModal, setShowJoinTripModal] = useState(false);
   const [joinTripCode, setJoinTripCode] = useState('');
   const [joinTripError, setJoinTripError] = useState('');
@@ -3017,6 +3027,10 @@ function App() {
       return;
     }
 
+    if (session?.user?.id) {
+      setTeamSource({ actor: session.user.id, trip });
+      return;
+    }
     try {
       const data = await requestSharedTripApi({
         method: 'POST',
@@ -5481,7 +5495,7 @@ function App() {
                 <TripHomeActions
                   onCreateNewTrip={createNewTrip}
                   onCreateAiPlan={() => setShowPasteModal(true)}
-                  onJoinTrip={openJoinTripModal}
+                  onJoinTrip={session?.user?.id ? () => setTeamSource({ actor: session.user.id }) : openJoinTripModal}
                   session={session}
                   onSignOut={() => supabase.auth.signOut({ scope: 'local' })}
                   onLogin={() => openAuthModal('login')}
@@ -7236,6 +7250,13 @@ function App() {
         </div>
       )}
 
+      {teamSource && teamSource.actor === session?.user?.id && (
+        <Suspense fallback={<p role="status">공동 여행을 불러오고 있어요.</p>}>
+          <TeamBoard key={teamSource.actor} actor={teamSource.actor} rpc={teamRequest}
+            source={teamSource.trip} onClose={() => setTeamSource(null)}
+            onLegacy={() => { setTeamSource(null); openJoinTripModal(); }} />
+        </Suspense>
+      )}
       {showJoinTripModal && (
         <div
           role="dialog"

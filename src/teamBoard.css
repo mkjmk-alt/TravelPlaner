@@ -1,0 +1,192 @@
+.team-board,
+.team-preview {
+  font:
+    15px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'Apple SD Gothic Neo',
+    sans-serif;
+  color: #172b40;
+  letter-spacing: -0.02em;
+  text-align: left;
+}
+.team-preview {
+  max-width: 640px;
+  margin: 10vh auto;
+  padding: 20px;
+}
+.team-preview p,
+.team-board p,
+.team-board small {
+  color: #53677a;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.team-board {
+  width: min(540px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: #f3f7fa;
+  overscroll-behavior: contain;
+}
+.team-board::backdrop {
+  background: #0f223366;
+  backdrop-filter: blur(3px);
+}
+.team-board * {
+  box-sizing: border-box;
+}
+.team-board .team-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.team-board header {
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 2;
+  padding: 12px 18px;
+  border-bottom: 1px solid #e0e9ef;
+}
+.team-board header strong {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #115e59;
+}
+.team-body {
+  padding: 16px 18px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.team-body p,
+.team-board h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.team-board button,
+.team-preview button,
+.team-board select {
+  font: inherit;
+  font-weight: 650;
+  font-size: 14px;
+  color: #25435c;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 9px 12px;
+  cursor: pointer;
+  min-height: 42px;
+  background: white;
+  border: 1px solid #d9e3ec;
+  border-radius: 12px;
+}
+.team-preview button {
+  margin: 4px;
+}
+.team-board button:hover,
+.team-preview button:hover {
+  background: #ecf7f6;
+}
+.team-board button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.team-board button.team-main,
+.team-board button[aria-pressed='true'] {
+  background: #0d7068;
+  color: white;
+  border-color: #0d7068;
+}
+.team-board input:not([type='checkbox']) {
+  width: 100%;
+  min-width: 0;
+  background: white;
+  color: #172b40;
+  padding: 10px;
+  border-radius: 9px;
+  font-size: 16px;
+  border: 1px solid #cad8e5;
+}
+.team-board input[type='checkbox'] {
+  width: 22px;
+  height: 22px;
+  accent-color: #0d7068;
+}
+.team-board label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.team-board .team-card {
+  background: white;
+  border: 1px solid #d9e3ec;
+  border-radius: 16px;
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+.team-board form,
+.team-board details[open] {
+  display: grid;
+  gap: 12px;
+}
+.team-board details[open] > :not(summary) {
+  margin-top: 10px;
+}
+.team-board summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.team-board .team-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 80px;
+}
+.team-board .team-warning,
+.team-board p[role='alert'] {
+  background: #fff6e7;
+  color: #873f0b;
+  padding: 14px;
+  border-radius: 12px;
+}
+.team-board .team-warning p {
+  margin: 8px 0;
+  color: inherit;
+}
+.team-board .team-danger {
+  color: #ad322c;
+  justify-self: start;
+}
+.team-board nav.team-row {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.team-board nav button {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.team-board b {
+  color: #0d7068;
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .team-body {
+    padding: 12px;
+  }
+  .team-board .team-card {
+    padding: 12px;
+  }
+  .team-board nav button {
+    flex-grow: 1;
+  }
+}

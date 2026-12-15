@@ -195,20 +195,23 @@ export async function onRequestPatch({ request, env }) {
   if (tripData.shareMode === "readOnly") {
     return jsonResponse({ error: { message: "읽기 전용 일정은 수정할 수 없습니다." } }, 403);
   }
-  if (expectedUpdatedAt !== undefined && (
+  if (expectedUpdatedAt === undefined) {
+    return jsonResponse({ error: { message: "최신 공유 일정을 먼저 불러와 주세요." } }, 428);
+  }
+  if (
     typeof expectedUpdatedAt !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(expectedUpdatedAt) ||
     !Number.isFinite(Date.parse(expectedUpdatedAt))
-  )) {
+  ) {
     return jsonResponse({ error: { message: "공유 일정의 저장 시각을 확인해주세요." } }, 400);
   }
 
   try {
     const url = getTripRestUrl(supabaseUrl, id);
-    // Check the stored row in the write itself, even when the caller omits the marker.
+    // The comparison and the update must happen in the same statement.
     url.searchParams.set("or", "(trip_data->>shareMode.is.null,trip_data->>shareMode.neq.readOnly)");
-    if (expectedUpdatedAt) url.searchParams.set("updated_at", `eq.${expectedUpdatedAt}`);
-    const previousTime = expectedUpdatedAt ? Date.parse(expectedUpdatedAt) : 0;
+    url.searchParams.set("updated_at", `eq.${expectedUpdatedAt}`);
+    const previousTime = Date.parse(expectedUpdatedAt);
     const trip = await parseTripResponse(await fetch(url, {
       method: "PATCH",
       headers: {
@@ -220,10 +223,9 @@ export async function onRequestPatch({ request, env }) {
         updated_at: new Date(Math.max(Date.now(), previousTime + 1)).toISOString()
       })
     }));
-    if (!trip && expectedUpdatedAt) {
+    if (!trip) {
       return jsonResponse({ error: { message: "공유 일정이 변경되었어요. 최신 일정을 다시 열어주세요." } }, 409);
     }
-    if (!trip) return jsonResponse({ error: { message: "공유 일정을 찾을 수 없습니다." } }, 404);
     return jsonResponse({ trip });
   } catch (error) {
     console.error("Shared trip update failed", error);
