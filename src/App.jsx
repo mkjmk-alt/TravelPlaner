@@ -533,9 +533,10 @@ const sortSyncValue = (value) => {
 
 async function teamRequest(action, input) {
   const { data, error } = await supabase.rpc('tripplot_team', { p_action: action, p_input: input });
-  if (error || !data) throw new Error(error?.code === 'PGRST202'
-    ? '공동 여행 서버가 아직 준비되지 않았습니다.'
-    : '공동 여행 연결을 확인하세요. 미전송 변경은 기기에 보관됩니다.');
+  if (error?.code === 'PGRST202') {
+    throw Object.assign(new Error('공동 여행을 준비 중입니다. 기존 공유 링크는 계속 사용할 수 있습니다.'), { code: error.code });
+  }
+  if (error || !data) throw new Error('공동 여행 연결을 확인하세요. 미전송 변경은 기기에 보관됩니다.');
   return data;
 }
 
@@ -3014,7 +3015,7 @@ function App() {
     copyToClipboard(getSharedTripLink(sharedId), tripId, '공유 링크');
   };
 
-  const shareTrip = async (tripId) => {
+  const shareTrip = async (tripId, { legacy = false } = {}) => {
     const trip = (trips || []).find(t => t.id === tripId);
     if (!trip) return;
     if (trip.localOnly) {
@@ -3027,7 +3028,7 @@ function App() {
       return;
     }
 
-    if (session?.user?.id) {
+    if (session?.user?.id && !legacy) {
       setTeamSource({ actor: session.user.id, trip });
       return;
     }
@@ -7254,6 +7255,10 @@ function App() {
         <Suspense fallback={<p role="status">공동 여행을 불러오고 있어요.</p>}>
           <TeamBoard key={teamSource.actor} actor={teamSource.actor} rpc={teamRequest}
             source={teamSource.trip} onClose={() => setTeamSource(null)}
+            onLegacyCreate={() => {
+              setTeamSource(null);
+              void shareTrip(teamSource.trip.id, { legacy: true });
+            }}
             onLegacy={() => { setTeamSource(null); openJoinTripModal(); }} />
         </Suspense>
       )}

@@ -457,7 +457,7 @@ function Room({ id, actor, call, leave, updateList }) {
   );
 }
 
-export default function TeamBoard({ actor, rpc, source, onClose, onLegacy }) {
+export default function TeamBoard({ actor, rpc, source, onClose, onLegacy, onLegacyCreate }) {
   const dialog = useRef(null);
   const [id, setId] = useState(null);
   const creation = useRef(null);
@@ -470,6 +470,7 @@ export default function TeamBoard({ actor, rpc, source, onClose, onLegacy }) {
   const [busy, setBusy] = useState(false);
   const call = useCallback((action, input = {}) => rpc(action, { ...input, actor }), [actor, rpc]);
   const leave = useCallback(() => setId(null), []);
+  const [notReady, setNotReady] = useState(false);
   const listVersion = useRef(0);
   const updateList = useCallback(
     (trip, removed = false) => {
@@ -496,11 +497,14 @@ export default function TeamBoard({ actor, rpc, source, onClose, onLegacy }) {
         const result = await call('list');
         if (!active || version !== listVersion.current) return;
         if (result.status !== 'ok') throw Error('다시 로그인해 주세요.');
+        setNotReady(false);
         setTrips(result.trips);
         remember(listKey, result.trips);
         setNotice('');
       } catch (error) {
-        if (active && version === listVersion.current) setNotice(message(error));
+        if (!active || version !== listVersion.current) return;
+        if (error?.code === 'PGRST202') setNotReady(true);
+        setNotice(message(error));
       }
     };
     void refresh();
@@ -526,6 +530,7 @@ export default function TeamBoard({ actor, rpc, source, onClose, onLegacy }) {
       setNotice('');
       setId(result.id);
     } catch (error) {
+      if (error?.code === 'PGRST202') setNotReady(true);
       setNotice(message(error));
     } finally {
       setBusy(false);
@@ -553,56 +558,74 @@ export default function TeamBoard({ actor, rpc, source, onClose, onLegacy }) {
                 <b>{roles[t.role]}</b>
               </button>
             ))}
-            <form
-              className="team-card"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void enter(false);
-              }}
-            >
-              <strong>{source ? '내 일정으로 공동 여행 시작' : '새 공동 여행'}</strong>
-              <p>
-                {source
-                  ? '장소 이름, 날짜별 순서, 시간, 주소만 가져옵니다. 개인 여행은 그대로 남고 이후 변경은 별도로 저장됩니다.'
-                  : '함께 수정할 일정과 경비를 한곳에서 관리하세요.'}
-              </p>
-              <input
-                required
-                maxLength={160}
-                aria-label="공동 여행 이름"
-                placeholder="여행 이름"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <button disabled={busy || !name.trim()} className="team-main">
-                공동 여행 만들기
-              </button>
-            </form>
-            <form
-              className="team-card"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void enter(true);
-              }}
-            >
-              <strong>초대받은 여행</strong>
-              <input
-                aria-label="공동 여행 초대 코드"
-                placeholder="일회용 초대 코드"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-              />
-              <input
-                aria-label="참여 이름"
-                maxLength={24}
-                placeholder="소유자에게 보일 이름"
-                value={alias}
-                onChange={(e) => setAlias(e.target.value)}
-              />
-              <button disabled={busy || !code.trim()} className="team-main">
-                코드로 참여
-              </button>
-            </form>
+            {notReady ? (
+              source &&
+              onLegacyCreate && (
+                <div className="team-card">
+                  <strong>{source.name}</strong>
+                  <p>
+                    기존 링크를 가진 사람은 여행 일정과 경비, 메모를 보고 수정할 수 있습니다. 공유할 내용을
+                    먼저 확인해 주세요.
+                  </p>
+                  <button className="team-main" onClick={onLegacyCreate}>
+                    기존 공유 링크 만들기
+                  </button>
+                </div>
+              )
+            ) : (
+              <>
+                <form
+                  className="team-card"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void enter(false);
+                  }}
+                >
+                  <strong>{source ? '내 일정으로 공동 여행 시작' : '새 공동 여행'}</strong>
+                  <p>
+                    {source
+                      ? '장소 이름, 날짜별 순서, 시간, 주소만 가져옵니다. 개인 여행은 그대로 남고 이후 변경은 별도로 저장됩니다.'
+                      : '함께 수정할 일정과 경비를 한곳에서 관리하세요.'}
+                  </p>
+                  <input
+                    required
+                    maxLength={160}
+                    aria-label="공동 여행 이름"
+                    placeholder="여행 이름"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                  <button disabled={busy || !name.trim()} className="team-main">
+                    공동 여행 만들기
+                  </button>
+                </form>
+                <form
+                  className="team-card"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void enter(true);
+                  }}
+                >
+                  <strong>초대받은 여행</strong>
+                  <input
+                    aria-label="공동 여행 초대 코드"
+                    placeholder="일회용 초대 코드"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                  />
+                  <input
+                    aria-label="참여 이름"
+                    maxLength={24}
+                    placeholder="소유자에게 보일 이름"
+                    value={alias}
+                    onChange={(e) => setAlias(e.target.value)}
+                  />
+                  <button disabled={busy || !code.trim()} className="team-main">
+                    코드로 참여
+                  </button>
+                </form>
+              </>
+            )}
             {onLegacy && <button onClick={onLegacy}>기존 공유 링크 열기</button>}
           </>
         )}
