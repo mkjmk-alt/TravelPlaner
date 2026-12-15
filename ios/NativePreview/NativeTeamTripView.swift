@@ -33,6 +33,7 @@ struct NativeTeamTripView: View {
     @State private var trips: [TeamSummary] = []
     @State private var selected: String?
     @State private var listVersion = 0
+    @State private var teamNotReady = false
     @State private var name = ""
     @State private var code = ""
     @State private var nickname = ""
@@ -72,19 +73,23 @@ struct NativeTeamTripView: View {
                                 }
                             }
                         }
-                        Section(source == nil ? "새 공동 여행" : "내 일정으로 공동 여행 시작") {
-                            TextField("여행 이름", text: $name)
-                            if source != nil {
-                                Text("날짜별 장소, 시간, 주소만 가져옵니다. 이후 개인 여행과 공동 여행은 따로 저장됩니다.").font(.footnote)
+                        if teamNotReady {
+                            Button("기존 공유 링크로 돌아가기") { dismiss() }
+                        } else {
+                            Section(source == nil ? "새 공동 여행" : "내 일정으로 공동 여행 시작") {
+                                TextField("여행 이름", text: $name)
+                                if source != nil {
+                                    Text("날짜별 장소, 시간, 주소만 가져옵니다. 이후 개인 여행과 공동 여행은 따로 저장됩니다.").font(.footnote)
+                                }
+                                Button("공동 여행 만들기") { enter(join: false) }
+                                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
-                            Button("공동 여행 만들기") { enter(join: false) }
-                                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                        Section("초대받은 여행") {
-                            TextField("일회용 초대 코드", text: $code).textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            TextField("소유자에게 보일 이름", text: $nickname)
-                            Button("코드로 참여") { enter(join: true) }.disabled(code.isEmpty)
+                            Section("초대받은 여행") {
+                                TextField("일회용 초대 코드", text: $code).textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                TextField("소유자에게 보일 이름", text: $nickname)
+                                Button("코드로 참여") { enter(join: true) }.disabled(code.isEmpty)
+                            }
                         }
                     }
                     .disabled(busy)
@@ -127,8 +132,14 @@ struct NativeTeamTripView: View {
             let result = try await account.team(scope, "list")
             guard !Task.isCancelled, version == listVersion, selected == nil else { return true }
             guard result.status == "ok", let list = result.trips else { throw NativeAccountError.invalidResponse }
+            teamNotReady = false
             message = nil
             saveList(list)
+            return true
+        } catch NativeAccountError.teamNotReady {
+            guard !Task.isCancelled, version == listVersion, selected == nil else { return true }
+            teamNotReady = true
+            message = NativeAccountError.teamNotReady.localizedDescription
             return true
         } catch {
             guard !Task.isCancelled, version == listVersion, selected == nil else { return true }

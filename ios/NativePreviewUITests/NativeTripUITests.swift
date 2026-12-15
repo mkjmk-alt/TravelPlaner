@@ -78,6 +78,17 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 8))
     }
 
+    func testTeamFixtureBeforeDatabaseRollout() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TRIPPLOT_TEAM_MISSING"] == "1",
+                          "Requires a loopback fixture with the team function unavailable.")
+        let app = try openTeamFixture()
+        XCTAssertTrue(app.buttons["기존 공유 링크로 돌아가기"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["공동 여행 만들기"].exists)
+        XCTAssertFalse(app.buttons["코드로 참여"].exists)
+        app.buttons["기존 공유 링크로 돌아가기"].tap()
+        XCTAssertTrue(app.textFields["sharedTripInput"].waitForExistence(timeout: 5))
+    }
+
     func testTeamFixtureOfflineJoinAndPermissionRecovery() throws {
         let invite = ProcessInfo.processInfo.environment["TRIPPLOT_TEAM_TEST_INVITE"]
         try XCTSkipUnless(invite != nil, "Requires the local team permission fixture.")

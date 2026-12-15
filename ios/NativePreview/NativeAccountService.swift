@@ -20,6 +20,7 @@ struct NativeSupabaseConfiguration {
 
 enum NativeAccountError: LocalizedError {
     case configurationMissing
+    case teamNotReady
     case invalidResponse
     case signInFailed(String)
     case callbackMissingCode
@@ -29,6 +30,7 @@ enum NativeAccountError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .teamNotReady: return "공동 여행을 준비 중입니다. 기존 공유 링크는 계속 사용할 수 있습니다."
         case .configurationMissing: return "서버 연결 설정을 불러오지 못했습니다. 네트워크 연결을 확인해주세요."
         case .invalidResponse: return "서버 응답을 확인하지 못했습니다. 잠시 후 다시 시도해주세요."
         case .signInFailed(let message): return message
@@ -118,6 +120,11 @@ final class NativeSupabaseClient {
                        message: error["msg"] as? String ?? error["message"] as? String ?? error["error_description"] as? String
                    ) {
                     throw NativeAccountError.reauthenticationRequired
+                }
+                if response.statusCode == 404, request.url?.path.hasSuffix("/rpc/tripplot_team") == true,
+                   let error = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   error["code"] as? String == "PGRST202" {
+                    throw NativeAccountError.teamNotReady
                 }
                 let message = Self.localizedError(from: data, statusCode: response.statusCode)
                 throw NativeAccountError.signInFailed(message)
