@@ -78,6 +78,32 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 8))
     }
 
+    func testTeamFixtureConsumedInvitationDisappears() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TRIPPLOT_TEAM_CONSUME"] == "1",
+                          "Requires another fixture account to consume the invitation.")
+        let app = try openTeamFixture()
+        let team = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Osaka QA")).firstMatch
+        XCTAssertTrue(team.waitForExistence(timeout: 8))
+        team.tap()
+        let members = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "참여자 관리")).firstMatch
+        XCTAssertTrue(members.waitForExistence(timeout: 8))
+        members.tap()
+        let issue = app.buttons["열람자 초대"]
+        XCTAssertTrue(issue.waitForExistence(timeout: 5))
+        issue.tap()
+        let code = app.descendants(matching: .any)["teamInviteCode"].firstMatch
+        let send = app.descendants(matching: .any)["sendTeamInvite"].firstMatch
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        if !send.isHittable { app.swipeUp() }
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isHittable)
+        XCTAssertTrue(code.waitForNonExistence(timeout: 16))
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(issue.exists)
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "참여자 관리 · 2명"))
+            .firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testTeamFixtureBeforeDatabaseRollout() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["TRIPPLOT_TEAM_MISSING"] == "1",
                           "Requires a loopback fixture with the team function unavailable.")
@@ -150,17 +176,34 @@ final class NativeTripUITests: XCTestCase {
         app.tabBars.buttons["내 여행"].tap()
         app.buttons["sharedTrips"].tap()
         enterShareLink("9c1564e8-61aa-466d-a9b0-da4b7e28b918", in: app)
-        let station = app.buttons["Station"]
+        // Consecutive iterations use the same HTTPS server. Its first edit must
+        // be visible on the next open, so always change the existing value.
+        let station = app.buttons.matching(NSPredicate(format: "label IN %@", [
+            "Station", "16:10 · Station", "18:25 · Station"
+        ])).firstMatch
         XCTAssertTrue(station.waitForExistence(timeout: 10))
+        let oldTime = station.label.components(separatedBy: " · ").dropLast().first
+        let newTime = oldTime == "16:10" ? "18:25" : "16:10"
         station.tap()
         let time = app.textFields["도착 시간 (HH:mm)"]
         XCTAssertTrue(time.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["메모"].exists)
+        XCTAssertTrue(app.staticTexts["개인 메모는 내 여행에서 작성할 수 있어요. 공유 일정에는 저장되지 않아요."].exists)
         time.tap()
-        time.typeText("16:10")
+        if let oldTime {
+            XCTAssertEqual(time.value as? String, oldTime)
+            time.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: oldTime.count))
+        }
+        time.typeText(newTime)
+        XCTAssertEqual(time.value as? String, newTime)
         app.navigationBars["공유 장소 편집"].buttons["저장"].tap()
-        let changed = app.buttons["16:10 · Station"]
+        let changed = app.buttons["\(newTime) · Station"]
         XCTAssertTrue(changed.waitForExistence(timeout: 8))
         app.buttons["새로고침"].tap()
+        app.buttons["닫기"].tap()
+        let reopen = app.buttons["Editing fixture"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 8))
+        reopen.tap()
         XCTAssertTrue(changed.waitForExistence(timeout: 8))
     }
 
@@ -212,20 +255,24 @@ final class NativeTripUITests: XCTestCase {
         app.buttons["nativeAccountSubmit"].tap()
         XCTAssertTrue(remove.waitForExistence(timeout: 8))
 
-        // Password AutoFill can present a second system sheet immediately after the first is dismissed.
+        // The system password offer can arrive after sync finishes, and sometimes twice.
+        // Dismiss only the fixture's password offer before touching the account controls.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let declineLabel = NSPredicate(format: "label IN %@", ["지금 안 함", "Not Now"])
         let systemDecline = springboard.buttons.matching(declineLabel).firstMatch
         let appDecline = app.sheets.buttons.matching(declineLabel).firstMatch
-        for _ in 0..<4 {
-            let deadline = Date().addingTimeInterval(3)
-            while !systemDecline.exists && !appDecline.exists && Date() < deadline {
+        var deadline = Date().addingTimeInterval(10)
+        var dismissed = 0
+        while Date() < deadline, dismissed < 4 {
+            let button = systemDecline.exists ? systemDecline : appDecline
+            if button.exists && button.isHittable {
+                button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                _ = button.waitForNonExistence(timeout: 2)
+                dismissed += 1
+                deadline = Date().addingTimeInterval(3)
+            } else {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.15))
             }
-            let button = systemDecline.exists ? systemDecline : appDecline
-            guard button.exists else { break }
-            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            _ = button.waitForNonExistence(timeout: 1)
         }
         XCTAssertFalse(systemDecline.exists || appDecline.exists, "Password save prompt still covers account actions")
         let allowance = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "남은 도로 경로 17/20구간")).firstMatch
@@ -238,7 +285,8 @@ final class NativeTripUITests: XCTestCase {
         XCTAssertTrue(confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "fixture@example.invalid"))
             .firstMatch.waitForExistence(timeout: 5))
         confirmation.buttons["취소"].tap()
-        XCTAssertTrue(remove.exists)
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(remove.isHittable)
         remove.tap()
         confirmation.buttons["영구 삭제"].tap()
         XCTAssertTrue(email.waitForExistence(timeout: 8))
@@ -859,11 +907,19 @@ final class NativeTripUITests: XCTestCase {
         let backup = app.buttons["tripManagementBackup"]
         revealExpenseControl(backup, in: app)
         backup.tap()
-        XCTAssertTrue(app.navigationBars["여행 백업"].waitForExistence(timeout: 5))
+        let backupNavigation = app.navigationBars["여행 백업"]
+        XCTAssertTrue(backupNavigation.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["backupExport"].exists)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-
-        app.buttons["editTripButton"].tap()
+        // The underlying itinerary can expose a second BackButton under this sheet.
+        let back = backupNavigation.buttons["BackButton"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: back)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
+        back.tap()
+        XCTAssertTrue(backupNavigation.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(navigation.waitForExistence(timeout: 8))
+        let edit = navigation.buttons["editTripButton"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
         XCTAssertTrue(app.navigationBars["여행 편집"].waitForExistence(timeout: 5))
         app.navigationBars["여행 편집"].buttons["취소"].tap()
         navigation.buttons["닫기"].tap()

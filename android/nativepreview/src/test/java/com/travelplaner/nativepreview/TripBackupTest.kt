@@ -15,10 +15,11 @@ class TripBackupTest {
             put("shareMode", "collaborative")
             put("sharedSourceTripID", base.id)
             put("sharedManagementToken", "private")
+            put("sharedDraft", buildJsonObject { put("actor", "local") })
         })
         for (data in listOf(TripBackup.encode(trip), MemoryBackup.encode(trip) { null })) {
             val fields = Json.parseToJsonElement(data.decodeToString()).jsonObject
-            for (key in listOf("id", "sharedId", "sharedSourceTripID", "sharedManagementToken", "shareMode")) {
+            for (key in listOf("id", "sharedId", "sharedSourceTripID", "sharedManagementToken", "sharedDraft", "shareMode")) {
                 assertNull(fields[key])
             }
             assertTrue(TripBackup.decode(data).trip.id.startsWith("import-"))

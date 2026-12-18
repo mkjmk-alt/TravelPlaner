@@ -386,6 +386,7 @@ final class NativeAccountSyncService {
                     guard !id.isEmpty else { continue }
                     payload.removeValue(forKey: "localOnly")
                     payload.removeValue(forKey: "sharedManagementToken")
+                    payload.removeValue(forKey: "sharedDraft")
                     type = .trip
                 } else {
                     guard let saved = SavedPlaceDocument.legacySyncPayload(payload, userID: userID),
@@ -454,6 +455,7 @@ final class NativeAccountSyncService {
             payload = MemoryBackup.syncTrip(payload)
             payload.removeValue(forKey: "localOnly")
             payload.removeValue(forKey: "sharedManagementToken")
+            payload.removeValue(forKey: "sharedDraft")
         }
         return JSONSerialization.isValidJSONObject(payload) ? payload : nil
     }

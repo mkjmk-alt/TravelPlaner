@@ -65,7 +65,14 @@ public struct TeamWrite: Codable, Identifiable {
 
     // Optional so existing outboxes decode as before. Never send this local flag to the RPC.
     private var needsApproval: Bool?
-    public var canAutoSend: Bool { needsApproval != true }
+    public private(set) var rejection: TeamResponse?
+    public var canAutoSend: Bool { needsApproval != true && rejection == nil }
+
+    public func holding(_ decision: TeamResponse) -> Self {
+        var held = self
+        held.rejection = decision
+        return held
+    }
 
     public func awaitingApproval() -> Self {
         var held = self
@@ -116,6 +123,8 @@ public struct TeamResponse: Codable {
     public let items: [TeamItem]?
     public let current: TeamItem?
     public let code: String?
+    public let inviteActive: Bool?
+    public let expiresAt: Int64?
 
     // A join can return only an ID. Replace its placeholder after the first open.
     public func updatingList(_ trips: [TeamSummary], createdName: String? = nil) -> [TeamSummary] {

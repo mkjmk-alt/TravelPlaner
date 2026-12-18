@@ -47,7 +47,7 @@ class NativePreviewUiTest {
             if (!device.wait(Until.hasObject(By.text(name)), 1_000)) {
                 clickFresh(device, By.desc("Show roots"), 5_000, "System picker roots button must be visible")
                 device.waitForIdle()
-                clickTextParentFresh(device, "TripPlot Test Files", 10_000,
+                selectDrawerRoot(device, "TripPlot Test Files", 10_000,
                     "Test provider must be visible in the roots drawer")
             }
             val file = device.wait(Until.findObject(By.res("com.google.android.documentsui", "item_root")
@@ -89,7 +89,7 @@ class NativePreviewUiTest {
         // Use the public Downloads test location so the actual output can be checked
         // across platforms after Gradle removes the isolated provider APK.
         device.wait(Until.findObject(By.desc("Show roots")), 5000)?.click()
-        clickTextParentFresh(device, "Downloads", 5_000,
+        selectDrawerRoot(device, "Downloads", 5_000,
             "Downloads must be visible in the roots drawer")
         val save = device.wait(Until.findObject(By.res("android", "button1").text("SAVE")), 8000)
         if (save == null) {
@@ -161,21 +161,21 @@ class NativePreviewUiTest {
         throw AssertionError("$message${if (stale) " (system picker refreshed repeatedly)" else ""}")
     }
 
-    private fun clickTextParentFresh(device: UiDevice, title: String, timeout: Long, message: String) {
+    private fun selectDrawerRoot(device: UiDevice, title: String, timeout: Long, message: String) {
         val deadline = android.os.SystemClock.uptimeMillis() + timeout
         var stale = false
         while (android.os.SystemClock.uptimeMillis() < deadline) {
-            // A second copy of the title can be visible in Recents behind the drawer.
+            // Recents cards behind the drawer use the same title and resource ID.
+            // Their coordinates can hit a different root, usually Downloads.
             try {
-                val labels = device.findObjects(By.text(title))
-                val label = labels.firstOrNull { it.resourceName == "android:id/title" } ?: labels.lastOrNull()
+                val drawer = By.res("com.google.android.documentsui", "roots_list")
+                val label = device.findObject(drawer)?.findObject(By.text(title))
                 if (label == null) {
                     android.os.SystemClock.sleep(100)
                     continue
                 }
                 label.click()
-                device.waitForIdle()
-                if (!device.hasObject(By.text("Open from"))) return
+                if (device.wait(Until.gone(drawer), 2_000)) return
             } catch (_: StaleObjectException) {
                 stale = true
                 device.waitForIdle()

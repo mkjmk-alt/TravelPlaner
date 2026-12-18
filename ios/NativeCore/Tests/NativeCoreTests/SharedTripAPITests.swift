@@ -57,6 +57,7 @@ final class SharedTripAPITests: XCTestCase {
         var raw = trip.raw
         raw["journalEntries"] = [["text": "private-journal"]]
         raw["sharedManagementToken"] = "old-secret"
+        raw["id"] = "shared-71587974-59bc-48c3-a3d0-5be1e5d60b67"
         raw["itinerary"] = [["day": 1, "items": [["id": "p", "name": "Seoul", "loc": "Station", "memo": "private-note"]]]]
         let document = try TripDocument(data: JSONSerialization.data(withJSONObject: raw))
         let id = self.id
@@ -69,6 +70,7 @@ final class SharedTripAPITests: XCTestCase {
             let snapshot = try XCTUnwrap(json["trip_data"])
             XCTAssertEqual(snapshot["shareMode"] as? String, "readOnly")
             XCTAssertNil(snapshot["expenses"])
+            XCTAssertNil(snapshot["id"])
             let text = String(decoding: body, as: UTF8.self)
             for omit in ["old-secret", "private-note", "private-journal", "budgetSettings"] { XCTAssertFalse(text.contains(omit)) }
             XCTAssertTrue(text.contains("Station"))
@@ -152,6 +154,40 @@ final class SharedTripAPITests: XCTestCase {
         ShareFixtureProtocol.response = { _ in (409, ["error": ["message": "공유 일정 변경"]]) }
         do { _ = try await service.apply(change, to: original); XCTFail("overwrote a concurrent edit") }
         catch ShareAPIError.rejected(409, let detail) { XCTAssertEqual(detail, "공유 일정 변경") }
+    }
+
+    func testLegacyPrivateNotesAndDraftsAreNotShownOrResentWhenEditing() async throws {
+        let id = self.id.uuidString
+        let service = try api()
+        let item: [String: Any] = [
+            "id": 17, "name": "Station", "memo": "private-legacy", "menuURL": "private-url",
+            "reservationNumber": "private-code", "reservationUrl": "private-link",
+            "imageDataUrl": "private-photo", "menuUrl": "private-menu", "desc": "private-description"
+        ]
+        let raw: [String: Any] = [
+            "name": "Shared", "shareMode": "collaborative", "sharedDraft": ["actor": "private-actor"],
+            "expenses": [["memo": "private-money"]], "journalEntries": [["body": "private-journal"]],
+            "travelDetails": ["flightNumber": "private-flight"], "sharedManagementToken": "private-token",
+            "itinerary": [["day": 1, "items": [item]]], "reserveItems": [["id": 19, "name": "Next", "memo": "private-extra"]]
+        ]
+        ShareFixtureProtocol.response = { _ in
+            (200, ["trip": ["id": id, "updated_at": "2026-12-05T01:00:00Z", "trip_data": raw]])
+        }
+        let original = try await service.open(self.id)
+        XCTAssertEqual(original.days[0][0].memo, "")
+        XCTAssertEqual(original.reserve[0].memo, "")
+        ShareFixtureProtocol.response = { request in
+            let body = try ShareFixtureProtocol.body(of: request)
+            XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("private-"))
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let trip = try XCTUnwrap(payload["trip_data"] as? [String: Any])
+            return (200, ["trip": ["id": id, "updated_at": "2026-12-05T01:01:00Z", "trip_data": trip]])
+        }
+        let change = ScheduleChange.edit(section: .day(1), key: .integer(17),
+                                         draft: .init(name: "Park", time: "13:00", memo: "private-new"))
+        let edited = try await service.apply(change, to: original)
+        XCTAssertEqual(edited.days[0][0].name, "Park")
+        XCTAssertEqual(edited.days[0][0].memo, "")
     }
 
     func testReadOnlyShareRejectsEditsBeforeAnyWrite() async throws {

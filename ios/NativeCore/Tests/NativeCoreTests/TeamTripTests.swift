@@ -35,6 +35,18 @@ final class TeamTripTests: XCTestCase {
         XCTAssertNotEqual(retry.rebased(on: nil).item.id, a.id)
     }
 
+    func testSavedConflictAndRemoteDeletionCannotAutoSend() throws {
+        let write = TeamWrite(item: TeamItem(kind: "place", data: TeamFields(name: "카페")))
+        for status in ["conflict", "invalid"] {
+            var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(write)) as? [String: Any])
+            payload["rejection"] = ["status": status, "current": NSNull()] as [String: Any]
+            let blocked = try JSONDecoder().decode(TeamWrite.self, from: JSONSerialization.data(withJSONObject: payload))
+            XCTAssertFalse(blocked.canAutoSend)
+            XCTAssertTrue(blocked.rebased(on: nil).canAutoSend)
+            XCTAssertNotEqual(write.operation, blocked.rebased(on: nil).operation)
+        }
+    }
+
     func testOnlyTheLastActionCanBeUndone() throws {
         let data = Data(#"{"status":"ok","undo":{"operation":"abc","name":"호텔"}}"#.utf8)
         let result = try JSONDecoder().decode(TeamResponse.self, from: data)

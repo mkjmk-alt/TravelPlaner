@@ -189,9 +189,9 @@ private struct TeamRoom: View {
     @State private var kind = "place"
     @State private var draft: TeamItem?
     @State private var queue: [TeamWrite] = []
-    @State private var blocked: [String: TeamResponse] = [:]
     @State private var message: String?
     @State private var invite: String?
+    @State private var inviteExpiresAt: Int64?
     @State private var undoTarget: TeamUndo?
     @State private var deleting = false
     @State private var memberToRemove: TeamSummary?
@@ -296,8 +296,11 @@ private struct TeamRoom: View {
             Button("편집자 초대") { run("invite", ["role": "editor"]) }
             Button("열람자 초대") { run("invite", ["role": "viewer"]) }
             if let invite {
-                Text(invite).textSelection(.enabled)
+                Text(invite)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("teamInviteCode")
                 ShareLink(item: invite) { Text("초대 코드 보내기") }
+                    .accessibilityIdentifier("sendTeamInvite")
             }
             Button("미사용 코드 취소") { run("cancel") }
             ForEach((room?.members ?? []).filter { $0.role != "owner" }) { member in
@@ -314,7 +317,19 @@ private struct TeamRoom: View {
         ForEach(queue) { change in
             Section("기기 보관 중") {
                 Text("내 변경 · " + (change.remove ? "삭제" : change.item.data.summary))
-                if !change.canAutoSend {
+                if let result = change.rejection {
+                    if result.status == "conflict" {
+                        Text("현재 내용 · " + (result.current?.data.summary ?? "삭제됨"))
+                        if result.current != nil || !change.remove {
+                            Button(result.current == nil ? "새 항목으로 복구" : "내 변경 적용") {
+                                replace(change, with: change.rebased(on: result.current))
+                            }
+                        }
+                    } else {
+                        Text("입력 내용을 확인하세요.")
+                    }
+                    Button("내 변경 취소", role: .destructive) { replace(change, with: nil) }
+                } else if !change.canAutoSend {
                     if room?.role == "editor" || own || change.item.personal {
                         Text("권한이 없어 저장하지 못한 변경입니다. 직접 보내기 전까지 기기에만 보관합니다.")
                         if change.revision > 0 {
@@ -325,18 +340,6 @@ private struct TeamRoom: View {
                             .accessibilityIdentifier("resendTeamChange")
                     } else {
                         Text("편집 권한이 없습니다. 변경 내용은 기기에 보관합니다.")
-                    }
-                    Button("내 변경 취소", role: .destructive) { replace(change, with: nil) }
-                } else if let result = blocked[change.id] {
-                    if result.status == "conflict" {
-                        Text("현재 내용 · " + (result.current?.data.summary ?? "삭제됨"))
-                        if result.current != nil || !change.remove {
-                            Button(result.current == nil ? "새 항목으로 복구" : "내 변경 적용") {
-                                replace(change, with: change.rebased(on: result.current))
-                            }
-                        }
-                    } else {
-                        Text("권한이나 입력 내용을 확인하세요.")
                     }
                     Button("내 변경 취소", role: .destructive) { replace(change, with: nil) }
                 }
@@ -359,7 +362,6 @@ private struct TeamRoom: View {
         var next = queue.filter { $0.id != change.id }
         if let replacement { next.append(replacement) }
         if persist(next) {
-            blocked[change.id] = nil
             run()
         }
     }
@@ -372,11 +374,19 @@ private struct TeamRoom: View {
         guard !busy, account.userID == scope else { return }
         busy = true
         defer { busy = false }
+        if let inviteExpiresAt, Double(inviteExpiresAt) <= Date().timeIntervalSince1970 * 1000 {
+            invite = nil
+        }
         do {
             if let action {
                 let result = try await account.team(scope, action, payload.merging(["id": id]) { _, new in new })
                 guard result.status == "ok" else { throw NativeAccountError.unavailable("권한과 입력 내용을 확인해 주세요.") }
-                invite = result.code
+                if action == "invite" {
+                    invite = result.code
+                    inviteExpiresAt = result.expiresAt
+                } else if action == "role" || action == "cancel" {
+                    invite = nil
+                }
                 if action == "delete" {
                     UserDefaults.standard.removeObject(forKey: key + ".cache")
                     persist([])
@@ -391,18 +401,18 @@ private struct TeamRoom: View {
                 let result = try await account.team(scope, "write", values)
                 if result.status == "ok" {
                     persist(queue.filter { $0.id != change.id })
-                    blocked[change.id] = nil
                 } else if result.status == "forbidden" {
                     // Preserve the operation and revision, including across restarts.
                     persist(queue.map { $0.id == change.id ? change.awaitingApproval() : $0 })
-                    blocked[change.id] = nil
                 } else {
-                    blocked[change.id] = result
+                    persist(queue.map { $0.id == change.id ? change.holding(result) : $0 })
                 }
             }
             var input: [String: Any] = ["id": id]
             if let cursor = room?.cursor { input["since"] = cursor }
+            if let invite { input["inviteCode"] = invite }
             let result = try await account.team(scope, "open", input)
+            if result.inviteActive == false { invite = nil }
             switch result.status {
             case "ok":
                 room = result

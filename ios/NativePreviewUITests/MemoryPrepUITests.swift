@@ -63,11 +63,12 @@ final class MemoryPrepUITests: XCTestCase {
         tapWhenVisible(app.buttons["memory-open-composer"], in: app)
         XCTAssertTrue(app.navigationBars["추억 남기기"].waitForExistence(timeout: 5))
         app.buttons["memory-edit-cancel"].tap()
+        XCTAssertTrue(app.navigationBars["추억 남기기"].waitForNonExistence(timeout: 5))
 
         tabs["저장"].tap()
         XCTAssertTrue(app.staticTexts["저장"].firstMatch.exists)
         XCTAssertEqual(app.navigationBars.count, 0)
-        app.buttons["savedPlaceAddManual"].tap()
+        tapWhenVisible(app.buttons["savedPlaceAddManual"], in: app)
         XCTAssertTrue(app.navigationBars["장소 저장"].waitForExistence(timeout: 5))
         let place = "Header QA-\(UUID().uuidString.prefix(6))"
         let name = app.textFields["savedPlaceName"]
@@ -173,49 +174,51 @@ final class MemoryPrepUITests: XCTestCase {
 
         tapWhenVisible(app.buttons["항공·숙소 정보"], in: app)
         XCTAssertTrue(app.navigationBars["항공·숙소 정보"].waitForExistence(timeout: 5))
+        let save = app.buttons["saveTravelDetails"]
+        let details = app.navigationBars["항공·숙소 정보"]
+        func openPicker(_ field: XCUIElement, _ title: String) -> XCUIElement {
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            for _ in 0..<6 {
+                if field.isHittable && field.frame.maxY < save.frame.minY && field.frame.minY > details.frame.maxY {
+                    break
+                }
+                let direction = field.frame.minY <= details.frame.maxY ? 1.0 : -1.0
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52 + 0.20 * direction))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
+            }
+            XCTAssertTrue(field.isHittable)
+            XCTAssertGreaterThan(field.frame.minY, details.frame.maxY)
+            XCTAssertLessThan(field.frame.maxY, save.frame.minY)
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.12)
+            let picker = app.navigationBars[title]
+            XCTAssertTrue(picker.waitForExistence(timeout: 8))
+            return picker
+        }
+        func confirmPicker(_ field: XCUIElement, _ title: String) {
+            let picker = openPicker(field, title)
+            picker.buttons["완료"].tap()
+            XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        }
         let date = app.buttons["flightDepartureDate"]
         XCTAssertEqual(date.value as? String, "날짜 미정")
-        tapWhenVisible(date, in: app)
-        let calendar = app.navigationBars["현지 출발일 선택"]
-        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
-        calendar.buttons["완료"].tap()
+        confirmPicker(date, "현지 출발일 선택")
         let departureDate = selectedDateLabel(date)
         let flight = app.textFields["travelDetails-flightNumber"]
         flight.tap()
         flight.typeText("KE765")
         app.buttons["dismissKeyboard"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["importFlightDetails"].exists)
 
         let departure = app.buttons["flightDepartureTime"]
-        tapWhenVisible(departure, in: app)
-        let departurePicker = app.navigationBars["출발 시각 선택"]
-        XCTAssertTrue(departurePicker.waitForExistence(timeout: 5))
-        departurePicker.buttons["완료"].tap()
+        confirmPicker(departure, "출발 시각 선택")
         XCTAssertEqual(departure.value as? String, "09:00")
         let arrivalDay = app.buttons["flightArrivalDate"]
-        tapWhenVisible(arrivalDay, in: app)
-        let arrivalCalendar = app.navigationBars["현지 도착일 선택"]
-        XCTAssertTrue(arrivalCalendar.waitForExistence(timeout: 5))
-        arrivalCalendar.buttons["완료"].tap()
+        confirmPicker(arrivalDay, "현지 도착일 선택")
         let arrivalDate = selectedDateLabel(arrivalDay)
         let arrival = app.buttons["flightArrivalTime"]
-        let arrivalPicker = app.navigationBars["도착 시각 선택"]
-        func openArrivalPicker() {
-            let tabBar = app.tabBars.firstMatch
-            for _ in 0..<6 {
-                if arrival.isHittable && arrival.frame.maxY < tabBar.frame.minY { break }
-                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
-            }
-            XCTAssertTrue(arrival.isHittable)
-            XCTAssertLessThan(arrival.frame.maxY, tabBar.frame.minY)
-            arrival.tap()
-            XCTAssertTrue(arrivalPicker.waitForExistence(timeout: 5), app.debugDescription)
-        }
-        openArrivalPicker()
-        arrivalPicker.buttons["완료"].tap()
-        let save = app.buttons["saveTravelDetails"]
+        confirmPicker(arrival, "도착 시각 선택")
         XCTAssertTrue(save.isEnabled)
         save.tap()
         XCTAssertFalse(save.isEnabled)
@@ -229,7 +232,7 @@ final class MemoryPrepUITests: XCTestCase {
         XCTAssertEqual(departure.value as? String, "09:00")
         XCTAssertEqual(arrival.value as? String, "09:00")
 
-        openArrivalPicker()
+        let arrivalPicker = openPicker(arrival, "도착 시각 선택")
         app.buttons["시간 미정"].tap()
         XCTAssertTrue(arrivalPicker.waitForNonExistence(timeout: 5))
         save.tap()
@@ -241,6 +244,7 @@ final class MemoryPrepUITests: XCTestCase {
         XCTAssertFalse(alerts.isEnabled)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
+        XCTAssertTrue(app.navigationBars["항공·숙소 정보"].waitForNonExistence(timeout: 5))
         tapWhenVisible(app.buttons["여행 백업 가져오기·내보내기"], in: app)
         XCTAssertTrue(app.navigationBars["여행 백업"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["backupExport"].isEnabled)
@@ -309,7 +313,9 @@ final class MemoryPrepUITests: XCTestCase {
         app.alerts["작성 중인 추억을 버릴까요?"].buttons["취소"].tap()
         XCTAssertTrue(app.buttons["memory-resume-draft"].waitForExistence(timeout: 5))
 
-        app.buttons["추억 관리"].firstMatch.tap()
+        XCTAssertTrue(app.alerts["작성 중인 추억을 버릴까요?"].waitForNonExistence(timeout: 5))
+        tapWhenVisible(app.buttons["추억 관리"].firstMatch, in: app)
+        XCTAssertTrue(app.buttons["memory-delete"].waitForExistence(timeout: 5))
         app.buttons["memory-delete"].tap()
         app.buttons.matching(identifier: "memory-delete-confirm").firstMatch.tap()
         XCTAssertFalse(app.staticTexts["Edited Memory"].waitForExistence(timeout: 2))

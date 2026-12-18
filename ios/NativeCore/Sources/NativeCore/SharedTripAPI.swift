@@ -108,15 +108,45 @@ public struct SharedTripAPI {
         return id
     }
 
+    // Older servers sent whole trips. Only round-trip scalar schedule extensions
+    // from an already shared record, never local notes, attachments or account state.
+    private static func cleanSharedRecord(_ raw: [String: Any]) -> [String: Any] {
+        // Older web and native records used different URL/Url spellings.
+        let privateKeys = Set([
+            "memo", "notes", "note", "desc", "menuURL", "photo", "photoURL", "addressMemo", "expenses", "checklist",
+            "reservation", "reservationURL", "reservationNumber", "reservationAttachments", "imageDataURL", "imageFileName",
+            "journalEntries", "budgetSettings", "travelDetails", "settlementParticipants", "lodgings",
+            "flights", "attachments", "localOnly", "sharedId", "sharedManagementToken", "sharedSourceTripID", "sharedDraft"
+        ].map { $0.lowercased() })
+        func values(_ value: [String: Any]) -> [String: Any] {
+            value.filter { !privateKeys.contains($0.key.lowercased()) && ($0.value is String || $0.value is NSNumber) }
+        }
+        func items(_ value: Any?) -> [[String: Any]]? {
+            (value as? [[String: Any]])?.map(values)
+        }
+        var clean = values(raw)
+        if TripBackup.containsLinkID(raw) { clean.removeValue(forKey: "id") }
+        clean["itinerary"] = (raw["itinerary"] as? [[String: Any]])?.map { day in
+            var plan = values(day)
+            plan["items"] = items(day["items"])
+            return plan
+        }
+        clean["reserveItems"] = items(raw["reserveItems"])
+        return clean
+    }
+
     public func create(_ trip: TripDocument, accessToken: String?, collaborative: Bool = false) async throws -> ShareReceipt {
         guard trip.raw["localOnly"] as? Bool != true else { throw ShareAPIError.localOnly }
-        let itemFields = Set(["id", "name", "displayName", "time", "loc", "lat", "lng", "placeId", "googlePlaceId", "place_id", "emoji", "category"])
+        let itemFields = Set(["id", "name", "displayName", "time", "loc", "lat", "lng", "placeId", "googlePlaceId", "place_id", "emoji", "category", "routeOrderFixed"])
         func places(_ value: Any?) -> [[String: Any]] {
             (value as? [[String: Any]] ?? []).map { item in
                 item.filter { itemFields.contains($0.key) && ($0.value is String || $0.value is NSNumber) }
             }
         }
-        var snapshot = trip.raw.filter { ["id", "name", "country", "startDate", "createdAt", "updatedAt"].contains($0.key) }
+        var snapshot = TripBackup.unlinkedFields(trip).filter {
+            ["id", "name", "country", "startDate", "createdAt", "updatedAt"].contains($0.key)
+                && ($0.value is String || $0.value is NSNumber)
+        }
         snapshot["endDate"] = trip.endDate
         snapshot["shareMode"] = collaborative ? "collaborative" : "readOnly"
         snapshot["itinerary"] = trip.days.enumerated().map { ["day": $0.offset + 1, "items": places($0.element["items"])] }
@@ -161,7 +191,7 @@ public struct SharedTripAPI {
         next["itinerary"] = updated.raw["itinerary"]
         next["reserveItems"] = updated.raw["reserveItems"]
         next["updatedAt"] = updated.raw["updatedAt"]
-        next.removeValue(forKey: "sharedManagementToken")
+        next = Self.cleanSharedRecord(next)
         let result = try await request(
             "shared-trips", method: "PATCH", id: shared.id,
             body: ["trip_data": next, "expected_updated_at": updatedAt]
@@ -174,7 +204,7 @@ public struct SharedTripAPI {
               UUID(uuidString: rawID) == id, let trip = row["trip_data"] as? [String: Any] else {
             throw ShareAPIError.invalidResponse
         }
-        return try SharedItinerary(id: id, updatedAt: row["updated_at"] as? String, raw: trip)
+        return try SharedItinerary(id: id, updatedAt: row["updated_at"] as? String, raw: Self.cleanSharedRecord(trip))
     }
 
     public func revoke(_ receipt: ShareReceipt) async throws {

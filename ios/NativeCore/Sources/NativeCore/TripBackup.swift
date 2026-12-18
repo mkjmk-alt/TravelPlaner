@@ -3,9 +3,9 @@ import CoreFoundation
 import CryptoKit
 
 public enum TripBackup {
-    static let sharingFields = ["sharedId", "sharedManagementToken", "sharedSourceTripID", "shareMode", "localOnly"]
+    static let sharingFields = ["sharedId", "sharedManagementToken", "sharedDraft", "sharedSourceTripID", "shareMode", "localOnly"]
 
-    private static func containsLinkID(_ fields: [String: Any]) -> Bool {
+    static func containsLinkID(_ fields: [String: Any]) -> Bool {
         guard let id = fields["id"] as? String, id.hasPrefix("shared-") else { return false }
         let suffix = String(id.dropFirst("shared-".count))
         return UUID(uuidString: suffix) != nil || suffix == (fields["sharedId"] as? String)

@@ -350,7 +350,7 @@ private struct SharedPlaceEditor: View {
                 TextField("일정 표시 이름", text: $draft.displayName)
                 TextField("주소", text: $draft.loc)
                 TextField("도착 시간 (HH:mm)", text: $draft.time).keyboardType(.numbersAndPunctuation)
-                TextField("메모", text: $draft.memo, axis: .vertical)
+                Text("개인 메모는 내 여행에서 작성할 수 있어요. 공유 일정에는 저장되지 않아요.").font(.footnote).foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .disabled(saving)

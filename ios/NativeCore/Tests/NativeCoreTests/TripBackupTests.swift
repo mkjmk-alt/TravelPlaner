@@ -10,6 +10,7 @@ final class TripBackupTests: XCTestCase {
         raw["shareMode"] = "collaborative"
         raw["sharedSourceTripID"] = base.id
         raw["sharedManagementToken"] = "private"
+        raw["sharedDraft"] = ["actor": "local"]
         let trip = TripDocument(raw: raw)
         XCTAssertEqual(trip.displayTitle, "공동 편집본 · " + base.name)
         XCTAssertEqual(base.displayTitle, base.name)
@@ -17,6 +18,7 @@ final class TripBackupTests: XCTestCase {
         for data in [try TripBackup.encode(trip), media] {
             let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertNil(fields["id"])
+            XCTAssertNil(fields["sharedDraft"])
             for field in TripBackup.sharingFields { XCTAssertNil(fields[field]) }
             let restored = try TripBackup.decode(data).trip
             XCTAssertFalse(restored.isCollaborativeCopy)

@@ -23,7 +23,7 @@ object TripBackup {
         require(output.size() <= maxBytes) { "백업은 최대 20 MiB까지 가져올 수 있어요. 데이터를 변경하지 않았어요." }
         return output.toByteArray()
     }
-    private val sharingFields = setOf("sharedId", "sharedManagementToken", "sharedSourceTripID", "shareMode", "localOnly")
+    private val sharingFields = setOf("sharedId", "sharedManagementToken", "sharedDraft", "sharedSourceTripID", "shareMode", "localOnly")
     private val sharedID = Regex("shared-[a-fA-F0-9]{8}-(?:[a-fA-F0-9]{4}-){3}[a-fA-F0-9]{12}")
 
     private fun removeLinkID(fields: MutableMap<String, JsonElement>) {

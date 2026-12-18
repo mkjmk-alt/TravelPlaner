@@ -55,7 +55,7 @@ def make_certificates(directory):
     return ca, cert, key
 
 
-def configure_tests(manifest, sharing):
+def configure_tests(manifest, variables):
     with manifest.open("rb") as source:
         data = plistlib.load(source)
     if "TestConfigurations" in data:
@@ -63,29 +63,93 @@ def configure_tests(manifest, sharing):
     else:
         targets = [data[TARGET + "UITests"]]
     for target in targets:
-        target.setdefault("EnvironmentVariables", {})["TRIPPLOT_SHARING_FIXTURE"] = "localhost:19471" if sharing else ""
+        target.setdefault("EnvironmentVariables", {}).update(variables)
     with manifest.open("wb") as output:
         plistlib.dump(data, output)
+
+
+TEAM_ADDRESS = "127.0.0.1:19476"
+TEAM_CASE = TARGET + "UITests/NativeTripUITests/testTeamFixture"
+TEAM_TESTS = [TEAM_CASE + name for name in ("ConsumedInvitationDisappears", "EditThenReopen",
+                                           "OfflineJoinAndPermissionRecovery")]
+MISSING_TESTS = [TEAM_CASE + "BeforeDatabaseRollout"]
+
+
+def start_team_server(web_root, work, missing):
+    log = work / "team.log"
+    options = ["--missing"] if missing else ["--consume-invite"]
+    with log.open("w") as output:
+        server = subprocess.Popen(["node", "scripts/team-ios-fixture.mjs", *options],
+                                  cwd=web_root, stdout=output, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(150):
+            if server.poll() is not None:
+                raise RuntimeError("Local team fixture exited. Check PostgreSQL and loopback port 19476.\n" +
+                                   log.read_text()[:600])
+            for line in log.read_text().splitlines():
+                if line.startswith("TRIPPLOT_TEAM_TEST_INVITE="):
+                    return server, line.split("=", 1)[1]
+            time.sleep(.2)
+        raise RuntimeError("Local team fixture did not become ready.")
+    except BaseException:
+        if server.poll() is None:
+            server.terminate()
+            server.wait()
+        raise
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--without-sharing", action="store_true", help="explicitly skip the four local HTTPS tests")
+    parser.add_argument("--team-root", type=Path, help="also test team trips with the web checkout's PostgreSQL fixture")
+    parser.add_argument("--team-only", action="store_true", help="only run the two team fixture suites")
     parser.add_argument("--runtime", help="installed CoreSimulator iOS runtime identifier")
     parser.add_argument("--result", type=Path, help="new .xcresult path (default: a fresh temporary results directory)")
     args = parser.parse_args()
+    if args.team_only and not args.team_root:
+        parser.error("--team-only requires --team-root")
+    if args.team_root:
+        args.team_root = args.team_root.resolve()
+        if not (args.team_root / "scripts/team-ios-fixture.mjs").is_file():
+            parser.error("--team-root must contain scripts/team-ios-fixture.mjs")
     result = (args.result or Path(tempfile.mkdtemp(prefix="tripplot-ui-results-")) / "NativeUI.xcresult").resolve()
-    if result.exists():
-        parser.error("--result must be a new path")
+    suites = {} if args.team_only else {"base": result}
+    if args.team_root:
+        for mode in ("team", "missing"):
+            suites[mode] = result.with_name(result.stem + "-" + mode + ".xcresult")
+    else:
+        print("Team tests excluded. Use --team-root PATH to include active and unavailable team fixtures.", flush=True)
+    if any(path.exists() for path in suites.values()):
+        parser.error("All .xcresult paths must be new")
     result.parent.mkdir(parents=True, exist_ok=True)
-    print("XCResult:", result, flush=True)
     device, runtime = simulator_type(args.runtime)
-    sharing = not args.without_sharing
+    with tempfile.TemporaryDirectory(prefix="tripplot-ui-build-") as build:
+        for mode, path in suites.items():
+            run_suite(args, path, device, runtime, mode, Path(build))
+
+
+def run_suite(args, result, device, runtime, mode, derived):
+    print("XCResult:", result, flush=True)
+    sharing = mode == "base" and not args.without_sharing
+    team = mode in ("team", "missing")
+    origin = "http://" + TEAM_ADDRESS if team else (ORIGIN if sharing else "https://127.0.0.1:1")
+    selected = MISSING_TESTS if mode == "missing" else TEAM_TESTS
+    filters = (["-only-testing:" + test for test in selected] if team else
+               ["-skip-testing:" + test for test in TEAM_TESTS + MISSING_TESTS])
+    variables = {"TRIPPLOT_SHARING_FIXTURE": "localhost:19471" if sharing else ""}
     with tempfile.TemporaryDirectory(prefix="tripplot-ui-") as tmp:
         work = Path(tmp)
         sim = None
         server = None
         try:
+            if team:
+                server, invite = start_team_server(args.team_root, work, mode == "missing")
+                variables["TRIPPLOT_TEAM_FIXTURE"] = TEAM_ADDRESS
+                if mode == "missing":
+                    variables["TRIPPLOT_TEAM_MISSING"] = "1"
+                else:
+                    variables["TRIPPLOT_TEAM_TEST_INVITE"] = invite
+                    variables["TRIPPLOT_TEAM_CONSUME"] = "1"
             if sharing:
                 ca, cert, key = make_certificates(work)
                 server = subprocess.Popen([sys.executable, ROOT / "tests/fixtures/native-sharing-server.py", cert, key])
@@ -111,12 +175,13 @@ def main():
             run("xcrun", "simctl", "bootstatus", sim, "-b")
             if sharing:
                 run("xcrun", "simctl", "keychain", sim, "add-root-cert", ca)
-            derived = work / "DerivedData"
             run("xcodebuild", "-project", "ios/TravelPlaner.xcodeproj", "-scheme", TARGET, "-destination", "id=" + sim,
                 "-derivedDataPath", derived, "CODE_SIGNING_ALLOWED=YES", "TRIPPLOT_MAPS_API_KEY=",
-                "TRIPPLOT_NATIVE_WEB_URL=" + (ORIGIN if sharing else "https://127.0.0.1:1"), "build-for-testing")
+                "TRIPPLOT_NATIVE_WEB_URL=" + origin, "build-for-testing")
             products = derived / "Build/Products"
             app = products / "Debug-iphonesimulator" / (TARGET + ".app")
+            if plistlib.loads((app / "Info.plist").read_bytes()).get("TripPlotWebURL") != origin:
+                raise RuntimeError("Refusing to run UI tests outside the selected loopback fixture.")
             run("codesign", "--verify", app)
             run("xcrun", "simctl", "install", sim, app)
             data = run("xcrun", "simctl", "get_app_container", sim, "com.travelplaner.app.nativepreview", "data", capture=True)
@@ -125,13 +190,15 @@ def main():
             for name, source in [("invalid", "invalid-backup"), ("legacy", "legacy-trip-backup"), ("android", "android-export")]:
                 shutil.copyfile(ROOT / "contracts/native/fixtures" / (source + ".json"), docs / ("stage2-" + name + ".json"))
             manifest, = products.glob(TARGET + "_*.xctestrun")
-            configure_tests(manifest, sharing)
+            configure_tests(manifest, variables)
             run("xcodebuild", "-xctestrun", manifest, "-destination", "id=" + sim, "-parallel-testing-enabled", "NO",
                 "-testLanguage", "ko", "-testRegion", "KR", "-collect-test-diagnostics", "never",
-                "-resultBundlePath", result, "test-without-building")
+                "-resultBundlePath", result, *filters, "test-without-building")
             summary = json.loads(run("xcrun", "xcresulttool", "get", "test-results", "summary", "--path", result, capture=True))
-            expected_skips = 0 if sharing else 4
-            if summary["passedTests"] < 1 or summary["skippedTests"] != expected_skips:
+            expected_skips = 0 if sharing or team else 4
+            passed = summary["passedTests"]
+            print(f"{mode} passed {passed}, skipped {summary['skippedTests']}", flush=True)
+            if passed < 1 or (team and passed != len(selected)) or summary["skippedTests"] != expected_skips:
                 raise RuntimeError(f"UI tests passed {summary['passedTests']}, skipped {summary['skippedTests']} (expected {expected_skips} skips).")
         finally:
             if server is not None and server.poll() is None:
