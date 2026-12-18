@@ -113,21 +113,27 @@ function Room({ id, actor, call, leave, updateList }) {
   const [board, setBoard] = useState(() => cached(key));
   const [kind, setKind] = useState('place');
   const [editor, setEditor] = useState(null);
-  const [issues, setIssues] = useState([]);
   const [notice, setNotice] = useState('');
-  const [code, setCode] = useState('');
+  const [invitation, setInvitation] = useState(null);
+  const code = invitation?.code;
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState([]);
   const lock = useRef(false);
   const queue = useMemo(() => teamQueue(localStorage, actor, id), [actor, id]);
   const cursor = board?.cursor;
+  useEffect(() => {
+    if (!invitation) return;
+    const timeout = setTimeout(() => setInvitation(null), Math.max(0, invitation.expiresAt - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [invitation]);
   const refresh = useCallback(
     async (action, args = {}) => {
       if (lock.current) return;
       lock.current = true;
       setBusy(true);
       try {
+        let inviteCode = code;
         if (action) {
           const result = await call(action, { id, ...args });
           if (result.status === 'conflict')
@@ -140,13 +146,19 @@ function Room({ id, actor, call, leave, updateList }) {
             leave();
             return;
           }
-          setCode(result.code || '');
-          setCopied(false);
+          if (action === 'invite') {
+            inviteCode = result.code;
+            setInvitation({ code: inviteCode, expiresAt: result.expiresAt ?? Date.now() + 86400000 });
+            setCopied(false);
+          } else if (action === 'role' || action === 'cancel') {
+            setInvitation(null);
+            inviteCode = undefined;
+          }
         }
         if (!navigator.onLine) throw Error('오프라인입니다. 연결되면 다시 확인합니다.');
-        const blocked = await queue.flush((intent) => call('write', { id, ...intent }));
-        setIssues(blocked);
-        const next = await call('open', { id, since: cursor });
+        await queue.flush((intent) => call('write', { id, ...intent }));
+        const next = await call('open', { id, since: cursor, inviteCode });
+        if (next.inviteActive === false) setInvitation(null);
         if (next.status === 'forbidden') {
           localStorage.removeItem(key);
           updateList({ id }, true);
@@ -168,7 +180,7 @@ function Room({ id, actor, call, leave, updateList }) {
         setPending(queue.all());
       }
     },
-    [call, cursor, id, key, leave, queue, updateList],
+    [call, code, cursor, id, key, leave, queue, updateList],
   );
 
   useEffect(() => {
@@ -202,16 +214,15 @@ function Room({ id, actor, call, leave, updateList }) {
       if (mine && block.status === 'forbidden') queue.approve(block.intent);
       else queue.resolve(block, mine);
       setPending(queue.all());
-      setIssues((rest) => rest.filter((x) => x !== block));
       void refresh();
     } catch (error) {
       setNotice(message(error));
     }
   }
-  // Persisted denials are visible even if the first request after reopening is offline.
+  // Decisions must remain visible even after reopening offline.
   const problems = pending.flatMap((intent) => {
     if (intent.needsApproval) return [{ status: 'forbidden', intent }];
-    return issues.filter((issue) => issue.intent.operation === intent.operation);
+    return intent.rejection ? [{ ...intent.rejection, intent }] : [];
   });
   const allowed = board && (board.role !== 'viewer' || personal(kind));
   const rows = teamRows(board?.items || [], pending, problems).filter((x) => x.kind === kind);
@@ -564,8 +575,8 @@ export default function TeamBoard({ actor, rpc, source, onClose, onLegacy, onLeg
                 <div className="team-card">
                   <strong>{source.name}</strong>
                   <p>
-                    기존 링크를 가진 사람은 여행 일정과 경비, 메모를 보고 수정할 수 있습니다. 공유할 내용을
-                    먼저 확인해 주세요.
+                    기존 링크로 일정과 예비 장소를 공유할 수 있습니다. 링크로 참여하면 수정도 가능합니다.
+                    일기, 지출, 메모와 첨부 파일은 공유하지 않습니다.
                   </p>
                   <button className="team-main" onClick={onLegacyCreate}>
                     기존 공유 링크 만들기

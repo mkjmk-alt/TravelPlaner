@@ -1,3 +1,5 @@
+import { withTripLock } from './sync/tripLock.js';
+
 export function teamSeed(trip) {
   if (trip.localOnly) throw new Error('기기 전용 여행은 공유할 수 없어요.');
   const items = (trip.itinerary || []).flatMap((section, index) =>
@@ -51,13 +53,22 @@ export function teamQueue(storage, actor, trip) {
     delete stored.needsApproval;
     add(stored);
   }
-  async function flush(send) {
+  function flush(send) {
+    // A waiting tab can still see a stale storage snapshot when the first
+    // lock is released. Skip that tick and read the queue on the next poll.
+    return withTripLock(() => drain(send), prefix, { ifAvailable: true, busy: [] });
+  }
+  async function drain(send) {
     const blocked = [];
     for (const queued of all()) {
       const intent = latest(queued);
       if (!intent) continue;
       if (intent.needsApproval) {
         blocked.push({ status: 'forbidden', intent });
+        continue;
+      }
+      if (intent.rejection) {
+        blocked.push({ ...intent.rejection, intent });
         continue;
       }
       const result = await send(intent);
@@ -70,7 +81,13 @@ export function teamQueue(storage, actor, trip) {
         add(held);
         blocked.push({ status: 'forbidden', intent: held });
       } else {
-        blocked.push({ ...result, intent });
+        // A server decision survives reload and polling. A transport failure
+        // throws before this point and can retry the original operation.
+        if (!latest(intent)) continue;
+        const rejection = { status: result.status, current: result.current ?? null };
+        const held = { ...intent, rejection };
+        add(held);
+        blocked.push({ ...rejection, intent: held });
       }
     }
     return blocked;
@@ -90,7 +107,7 @@ export function teamRows(saved, pending, issues) {
   const blocked = new Set(issues.map((x) => x.intent.operation));
   const rows = new Map(saved.map((x) => [x.id, x]));
   for (const change of pending) {
-    if (change.needsApproval || blocked.has(change.operation)) continue;
+    if (change.needsApproval || change.rejection || blocked.has(change.operation)) continue;
     if (change.remove) rows.delete(change.item.id);
     else rows.set(change.item.id, { ...change.item, revision: change.revision });
   }

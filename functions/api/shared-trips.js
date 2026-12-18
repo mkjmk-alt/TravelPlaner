@@ -1,3 +1,10 @@
+import { isSharedSchedule, publicSchedule } from "../../src/sharedSchedule.js";
+
+const publicRow = ({ id, updated_at, trip_data }) => {
+  if (!isSharedSchedule(trip_data)) throw new Error("Incomplete shared itinerary");
+  return { id, updated_at, trip_data: publicSchedule(trip_data) };
+};
+
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_MANAGEMENT_TOKEN_LENGTH = 256;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -74,10 +81,10 @@ const readTripData = async (request) => {
 
   try {
     const body = JSON.parse(rawBody);
-    if (!body?.trip_data || typeof body.trip_data !== "object" || Array.isArray(body.trip_data)) {
+    if (!isSharedSchedule(body?.trip_data)) {
       return { error: jsonResponse({ error: { message: "올바른 공유 일정 데이터가 필요합니다." } }, 400) };
     }
-    return { tripData: body.trip_data, expectedUpdatedAt: body.expected_updated_at };
+    return { tripData: publicSchedule(body.trip_data), expectedUpdatedAt: body.expected_updated_at };
   } catch {
     return { error: jsonResponse({ error: { message: "요청 본문이 올바른 JSON이 아닙니다." } }, 400) };
   }
@@ -133,7 +140,7 @@ export async function onRequestGet({ request, env }) {
       headers: getServiceHeaders(adminKey)
     }));
     if (!trip) return jsonResponse({ error: { message: "공유 일정을 찾을 수 없습니다." } }, 404);
-    return jsonResponse({ trip });
+    return jsonResponse({ trip: publicRow(trip) });
   } catch (error) {
     console.error("Shared trip lookup failed", error);
     return jsonResponse({ error: { message: "공유 일정을 불러오지 못했습니다." } }, 502);
@@ -171,7 +178,7 @@ export async function onRequestPost({ request, env }) {
       })
     }));
     if (!trip) throw new Error("Supabase returned no shared trip");
-    return jsonResponse({ trip, management_token: managementToken }, 201);
+    return jsonResponse({ trip: publicRow(trip), management_token: managementToken }, 201);
   } catch (error) {
     console.error("Shared trip creation failed", error);
     return jsonResponse({ error: { message: "공유 일정을 만들지 못했습니다." } }, 502);
@@ -226,7 +233,7 @@ export async function onRequestPatch({ request, env }) {
     if (!trip) {
       return jsonResponse({ error: { message: "공유 일정이 변경되었어요. 최신 일정을 다시 열어주세요." } }, 409);
     }
-    return jsonResponse({ trip });
+    return jsonResponse({ trip: publicRow(trip) });
   } catch (error) {
     console.error("Shared trip update failed", error);
     return jsonResponse({ error: { message: "공유 일정을 저장하지 못했습니다." } }, 502);

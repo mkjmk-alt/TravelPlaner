@@ -1,5 +1,14 @@
+import { LinkShareDialog, SharedEditNotices } from './LinkSharing.jsx';
+import { isSharedSchedule, publicSchedule } from './sharedSchedule.js';
+import {
+  attachLink, canRemoveTrip, detachLink, exchangeSchedule, finishExchange, mergeTripEdits, privateCopy, revokeLink,
+  publishLink, removedPlaces, resolveShare, restoreLinkMetadata
+} from './sync/tripEdits.js';
+import { withTripLock } from './sync/tripLock.js';
 import { MAX_BACKUP_BYTES, planTripRestore, readTripBackup } from './tripBackupImport';
-import { getPrivateCloudTrip, localTripMedia, persistBackupMedia, portableTrip, tripWithoutMedia } from './portableMedia';
+import {
+  copyLocalMedia, getPrivateCloudTrip, localReservationOwners, localTripMedia, persistBackupMedia, portableTrip, tripWithoutMedia
+} from './portableMedia';
 // Build Version: v1.2.2-build-trigger-fix
 import React, { lazy, Suspense, useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -18,7 +27,7 @@ import { getGooglePlaceID } from './placeBusinessDetails.js';
 import ItineraryRowMenu from './ItineraryRowMenu.jsx';
 import TripRequiredEmptyState from './TripRequiredEmptyState';
 import TripHomeActions from './TripHomeActions';
-import { groupTripsByStatus, isCollaborativeCopy, removeShareMetadata, tripDisplayTitle } from './tripWorkflow.js';
+import { tripDayCount, groupTripsByStatus, isCollaborativeCopy, removeShareMetadata, tripDisplayTitle } from './tripWorkflow.js';
 import AiItineraryImportDialog from './AiItineraryImportDialog';
 import { getJournalEntries, getTravelDetails } from './travelMemory';
 import { calculateSettlement, createExpensePayerSelection, getNextExpensePayerIndex, normalizeExpenseParticipants, normalizeSettlementParticipants } from './expenseSettlement';
@@ -522,13 +531,12 @@ const getSafeExternalUrl = (value) => {
 
 const copySyncValue = (value) => JSON.parse(JSON.stringify(value));
 
-const sortSyncValue = (value) => {
-  if (Array.isArray(value)) return value.map(sortSyncValue);
-  if (!value || typeof value !== 'object') return value;
-  return Object.keys(value).sort().reduce((sorted, key) => {
-    sorted[key] = sortSyncValue(value[key]);
-    return sorted;
-  }, {});
+// Never treat a corrupt snapshot as an empty list during a save.
+const readDeviceTrips = (fallback = []) => {
+  const raw = localStorage.getItem(LOCAL_SYNC_TRIPS_KEY) ?? localStorage.getItem(LEGACY_TRIPS_KEY);
+  const saved = raw === null ? fallback : JSON.parse(raw);
+  if (!Array.isArray(saved)) throw new Error('기기에 저장된 여행 목록을 확인해 주세요.');
+  return saved.filter(trip => !trip.localOnly).map(withSyncDisplayDefaults);
 };
 
 async function teamRequest(action, input) {
@@ -539,60 +547,6 @@ async function teamRequest(action, input) {
   if (error || !data) throw new Error('공동 여행 연결을 확인하세요. 미전송 변경은 기기에 보관됩니다.');
   return data;
 }
-
-const getComparableTrip = (trip) => {
-  const comparableTrip = { ...(trip || {}) };
-  // This is local bookkeeping and changes during every save. It is not trip content.
-  delete comparableTrip.updatedAt;
-  delete comparableTrip.sharedId;
-  delete comparableTrip.sharedManagementToken;
-  comparableTrip.reserveItems = Array.isArray(comparableTrip.reserveItems) ? comparableTrip.reserveItems : [];
-  comparableTrip.checklist = Array.isArray(comparableTrip.checklist) ? comparableTrip.checklist : getDefaultChecklist();
-  comparableTrip.expenses = Array.isArray(comparableTrip.expenses)
-    ? comparableTrip.expenses.map(expense => ({
-      ...expense,
-      category: expense.category || 'other',
-      memo: expense.memo || ''
-    }))
-    : [];
-  return sortSyncValue(comparableTrip);
-};
-
-const getShareableTrip = (trip) => {
-  const shareableTrip = tripWithoutMedia(trip);
-  if (isCollaborativeCopy(trip) && trip.sharedSourceTripID != null) shareableTrip.id = trip.sharedSourceTripID;
-  if (!trip.sharedId && trip.sharedSourceTripID != null) delete shareableTrip.shareMode;
-  delete shareableTrip.sharedSourceTripID;
-  delete shareableTrip.sharedId;
-  delete shareableTrip.sharedManagementToken;
-  return shareableTrip;
-};
-
-const preserveLocalShareMetadata = (trip, localTrip) => {
-  const nextTrip = { ...(trip || {}) };
-  if (!nextTrip.sharedId && localTrip?.sharedId) nextTrip.sharedId = localTrip.sharedId;
-  if (localTrip?.sharedManagementToken) {
-    nextTrip.sharedManagementToken = localTrip.sharedManagementToken;
-  }
-  if (isCollaborativeCopy(localTrip) && localTrip.sharedSourceTripID != null) {
-    nextTrip.id = localTrip.id;
-    nextTrip.sharedSourceTripID = localTrip.sharedSourceTripID;
-  }
-  return nextTrip;
-};
-
-const areTripsEqual = (left, right) => {
-  try {
-    return JSON.stringify(getComparableTrip(left)) === JSON.stringify(getComparableTrip(right));
-  } catch {
-    return false;
-  }
-};
-
-const areSharedTripsEqual = (left, right) => areTripsEqual(
-  withSyncDisplayDefaults(getShareableTrip(left)),
-  withSyncDisplayDefaults(getShareableTrip(right))
-);
 
 const requestSharedTripApi = async ({
   method = 'GET',
@@ -621,17 +575,19 @@ const requestSharedTripApi = async ({
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload?.error?.message || '공유 일정 요청에 실패했습니다.');
+    throw Object.assign(new Error(payload?.error?.message || '공유 일정 요청에 실패했습니다.'), { status: response.status });
   }
   if (method === 'DELETE') {
     if (!payload?.deleted || payload.id !== id) throw new Error('공유 해제 응답을 확인하지 못했습니다.');
     return payload;
   }
-  if (!payload?.trip?.id || !payload.trip.trip_data) {
-    throw new Error('공유 일정 응답을 확인하지 못했습니다.');
+  if (typeof payload?.trip?.id !== 'string' || !payload.trip.id ||
+      (id && payload.trip.id.toLowerCase() !== id.toLowerCase()) || !isSharedSchedule(payload.trip.trip_data)) {
+    throw Object.assign(new Error('공유 일정 응답을 확인하지 못했습니다.'), { status: 502 });
   }
   return {
     ...payload.trip,
+    trip_data: publicSchedule(payload.trip.trip_data),
     management_token: payload.management_token || ''
   };
 };
@@ -1174,6 +1130,25 @@ const isSoftKeyboardVisible = () => Boolean(
   window.innerHeight - window.visualViewport.height > SOFT_KEYBOARD_VIEWPORT_DELTA
 );
 
+function TripChecklistItem({ item, readOnly, onToggle }) {
+  // React restores controlled checkboxes at the end of the input event.
+  // Keep immediate feedback while the write waits for another tab's lock.
+  const [checked, showChecked] = React.useOptimistic(Boolean(item.checked));
+  const change = event => {
+    const value = event.target.checked;
+    React.startTransition(async () => {
+      showChecked(value);
+      await onToggle(item.id, value);
+    });
+  };
+  return (
+    <label>
+      <input type="checkbox" checked={checked} onChange={change} disabled={readOnly} />
+      <span>{item.label}</span>
+    </label>
+  );
+}
+
 function App() {
   const parseDay = (day) => parseInt(String(day).replace(/[^0-9]/g, '')) || 0;
 
@@ -1426,6 +1401,9 @@ function App() {
   };
 
   const handleBottomNavigationSelect = (key) => {
+    if (key === 'trips' && readOnlySharedTrip) {
+      return leaveSharedPreview();
+    }
     const selection = getTabSelection({
       currentRootTab: mobileRootTab,
       key,
@@ -1494,6 +1472,7 @@ function App() {
   const [showShareToast, setShowShareToast] = useState(false);
   const [hasTriggeredToast, setHasTriggeredToast] = useState(false);
   const [teamSource, setTeamSource] = useState(null);
+  const [sharePrompt, setSharePrompt] = useState(null);
   const [showJoinTripModal, setShowJoinTripModal] = useState(false);
   const [joinTripCode, setJoinTripCode] = useState('');
   const [joinTripError, setJoinTripError] = useState('');
@@ -1502,6 +1481,13 @@ function App() {
   const [itineraryDisplayName, setItineraryDisplayName] = useState('');
   const [editingTimeItem, setEditingTimeItem] = useState(null);
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const feedbackRef = useRef(null);
+  useEffect(() => {
+    const dialog = feedbackRef.current;
+    if (!showCustomModal || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [showCustomModal]);
   const [modalConfig, setModalConfig] = useState({ type: 'success', title: '', message: '' });
   const [showPasteModal, setShowPasteModal] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -1538,7 +1524,7 @@ function App() {
   const [readOnlySharedTrip, setReadOnlySharedTrip] = useState(null);
   const [sharedViewError, setSharedViewError] = useState('');
   const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine);
-  const { label: saveStatusLabel, color: saveStatusColor } = getSaveStatusPresentation({
+  const { label: standardSaveLabel, color: standardSaveColor } = getSaveStatusPresentation({
     isOnline,
     isLoadingDB,
     syncStatus
@@ -1672,10 +1658,17 @@ function App() {
   const [compactExpenses, setCompactExpenses] = useState(true);
   const [placeSuggestions, setPlaceSuggestions] = useState([]);
 
-  const sharedTripIdsKey = Array.from(new Set(
-    (trips || []).filter(trip => trip.sharedId).map(trip => String(trip.sharedId))
-  )).sort().join(',');
-  const sharedWritesRef = useRef(new Map());
+  // A remote refresh must not silently move the starting point of an open editor.
+  const sharedWork = JSON.stringify(trips.filter(t => t.sharedId)
+    .map(t => [t.sharedId, t.sharedDraft?.version]));
+  const pendingShares = trips.filter(t => t.sharedDraft && t.sharedDraft.actor === (session?.user?.id ?? null));
+  const sharedDecision = pendingShares.some(({ sharedDraft }) => sharedDraft.conflict || sharedDraft.blocked);
+  const showShareStatus = isOnline && pendingShares.length > 0 && syncStatus !== 'error';
+  const saveStatusLabel = showShareStatus ? (sharedDecision ? '공유 확인 필요' : '기기에 저장됨') : standardSaveLabel;
+  const saveStatusColor = showShareStatus && sharedDecision ? '#a64909' : standardSaveColor;
+  const promptTrip = sharePrompt && sharePrompt.actor === (session?.user?.id ?? null)
+    ? trips.find(trip => trip.id === sharePrompt.id && (trip.sharedId ?? null) === (sharePrompt.revokeId ?? null)) : null;
+  const holdRefresh = Boolean(showEditTripModal || editingTimeItem || isBulkMoveMode || promptTrip);
   const suggestionRequestRef = useRef(0);
   const autocompleteSessionTokenRef = useRef(null);
   const makeEntityId = () => crypto.randomUUID();
@@ -1875,7 +1868,10 @@ function App() {
   // --- EFFECTS ---
 
   useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
+    const handleOnline = () => {
+      setIsOnline(true);
+      setSyncStatus(previous => previous === 'offline' ? 'saved' : previous);
+    };
     const handleOffline = () => setIsOnline(false);
     const handleInstallPrompt = (event) => {
       event.preventDefault();
@@ -2012,6 +2008,9 @@ function App() {
       .then(({ data: { session } }) => setSession(session))
       .finally(() => setAuthResolved(true));
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      const actor = nextSession?.user?.id ?? null;
+      setSharePrompt(prompt => prompt?.actor === actor ? prompt : null);
+      setTeamSource(source => source?.actor === actor ? source : null);
       setSession(nextSession);
       setAuthResolved(true);
       if (event === 'PASSWORD_RECOVERY') {
@@ -2095,7 +2094,7 @@ function App() {
     const nextTrips = activeRecords
       .filter(record => record.type === 'trip' && !record.payload.localOnly)
       .map(record => withSyncDisplayDefaults(
-        preserveLocalShareMetadata(record.payload, localTripsByID.get(String(record.recordID)))
+        restoreLinkMetadata(record.payload, localTripsByID.get(String(record.recordID)), userID)
       ));
     const remoteTripIDs = new Set(nextTrips.map(trip => String(trip.id)));
     for (const trip of localTripsByID.values()) {
@@ -2288,7 +2287,7 @@ function App() {
   // while they are still queued or in conflict.
   useEffect(() => {
     const userID = session?.user?.id;
-    if (!userID || isLoadingDB || syncMigration || syncReadyUserRef.current !== userID) return;
+    if (!userID || holdRefresh || isLoadingDB || syncMigration || syncReadyUserRef.current !== userID) return;
 
     let cancelled = false;
     let refreshing = false;
@@ -2326,61 +2325,63 @@ function App() {
       window.removeEventListener('focus', refreshAccountRecords);
       document.removeEventListener('visibilitychange', refreshAccountRecords);
     };
-  }, [session?.user?.id, hydrateSyncRecords, getSyncV2Repository, isLoadingDB, syncMigration]);
+  }, [session?.user?.id, hydrateSyncRecords, getSyncV2Repository, holdRefresh, isLoadingDB, syncMigration]);
 
-  // Shared trips use the same-origin Pages Function so the database table can
-  // stay private. Polling preserves collaboration without exposing Realtime.
+  // A draft and its local trip are written together. Never replace a draft
+  // with a poll, even when the request started in a different tab.
   useEffect(() => {
-    const sharedIds = sharedTripIdsKey.split(',').filter(Boolean);
-    if (sharedIds.length === 0) return;
-
+    if (!authResolved || holdRefresh || !isOnline || isLoadingDB || syncMigration) return;
+    const links = JSON.parse(sharedWork);
+    if (!links.length) return;
     let cancelled = false;
     let polling = false;
-    const pollSharedTrips = async () => {
-      if (cancelled || polling || !navigator.onLine || sharedWritesRef.current.size > 0) return;
-      const generation = syncWorkRef.current.version;
+    const actor = session?.user?.id ?? null;
+    const refresh = async () => {
+      if (cancelled || polling || !navigator.onLine) return;
       polling = true;
       try {
-        const results = await Promise.allSettled(
-          sharedIds.map(sharedId => requestSharedTripApi({ id: sharedId }))
-        );
-        if (cancelled || generation !== syncWorkRef.current.version || sharedWritesRef.current.size > 0) return;
-
-        const remoteTrips = new Map();
-        results.forEach(result => {
-          if (result.status === 'fulfilled') {
-            remoteTrips.set(String(result.value.id), {
-              ...result.value.trip_data,
-              sharedId: result.value.id
-            });
-          }
-        });
-        if (remoteTrips.size === 0) return;
-
-        setTrips(previousTrips => {
-          let changed = false;
-          const nextTrips = (previousTrips || []).map(trip => {
-            const remoteTrip = remoteTrips.get(String(trip.sharedId || ''));
-            if (!remoteTrip || areSharedTripsEqual(trip, remoteTrip)) return trip;
-            changed = true;
-            return preserveLocalShareMetadata(remoteTrip, trip);
+        await Promise.all(links.map(([id]) => withTripLock(async () => {
+          if (cancelled || restoreOwnerRef.current !== actor) return;
+          const sent = readDeviceTrips().find(trip => trip.sharedId === id);
+          if (!sent || (sent.sharedDraft && sent.sharedDraft.actor !== actor)) return;
+          const result = await exchangeSchedule(sent, requestSharedTripApi);
+          if (!result) return;
+          const reservationOwners = result.incoming && removedPlaces(sent, result.incoming).length
+            ? await localReservationOwners(actor, sent.id) : undefined;
+          await withTripLock(() => {
+            if (restoreOwnerRef.current !== actor || (cancelled && result.incoming)) return;
+            const latest = readDeviceTrips();
+            const current = latest.find(trip => trip.sharedId === id);
+            const next = finishExchange(current, sent, result, { actor, reservationOwners });
+            if (!current || next === current) return;
+            const updated = latest.map(trip => trip === current ? next : trip);
+            if (writeStoredJson(LOCAL_SYNC_TRIPS_KEY, updated)) setTrips(updated);
+            else setSyncStatus('error');
           });
-          if (changed) writeStoredJson(LOCAL_SYNC_TRIPS_KEY, nextTrips);
-          return changed ? nextTrips : previousTrips;
-        });
+        }, 'tripplot.share.' + id)));
+      } catch {
+        if (!cancelled) setSyncStatus('error');
       } finally {
         polling = false;
       }
     };
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [authResolved, holdRefresh, sharedWork, isOnline, isLoadingDB, syncMigration, session?.user?.id]);
 
-    pollSharedTrips();
-    const intervalId = window.setInterval(pollSharedTrips, 15000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
+  // Only replace a passive guest list. Editors retain their original baseline
+  // so a simultaneous edit can be detected at save time.
+  useEffect(() => {
+    if (session?.user?.id || activeTripId || editingTripId || showEditTripModal || promptTrip) return;
+    const refreshList = event => {
+      if (event.key === LOCAL_SYNC_TRIPS_KEY && event.newValue !== null) {
+        try { setTrips(readDeviceTrips()); } catch { setSyncStatus('error'); }
+      }
     };
-  }, [sharedTripIdsKey]);
+    window.addEventListener('storage', refreshList);
+    return () => window.removeEventListener('storage', refreshList);
+  }, [session?.user?.id, activeTripId, editingTripId, showEditTripModal, promptTrip]);
 
   // Exchange Rates
   useEffect(() => {
@@ -2433,21 +2434,9 @@ function App() {
   const budgetSettings = useMemo(() => activeTrip?.budgetSettings || { limitKRW: 1000000, travelCurrency: 'USD', exchangeRates: {}, categoryBudgets: {} }, [activeTrip?.budgetSettings]);
   const expenses = useMemo(() => activeTrip?.expenses || [], [activeTrip]);
   const settlementParticipants = useMemo(() => normalizeSettlementParticipants(activeTrip?.settlementParticipants), [activeTrip]);
-  const createTripDayCount = useMemo(() => {
-    if (!createTripData.startDate || !createTripData.endDate) return 0;
-    const start = new Date(`${createTripData.startDate}T00:00:00`);
-    const end = new Date(`${createTripData.endDate}T00:00:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) return 0;
-    return Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1;
-  }, [createTripData.startDate, createTripData.endDate]);
+  const createTripDayCount = tripDayCount(createTripData.startDate, createTripData.endDate);
   const editedTrip = trips.find(trip => trip.id === editingTripId);
-  const editTripDayCount = useMemo(() => {
-    if (!editTripData.startDate || !editTripData.endDate) return 0;
-    const start = new Date(`${editTripData.startDate}T00:00:00`);
-    const end = new Date(`${editTripData.endDate}T00:00:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) return 0;
-    return Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1;
-  }, [editTripData.startDate, editTripData.endDate]);
+  const editTripDayCount = tripDayCount(editTripData.startDate, editTripData.endDate);
 
   const getExpenseAmountKRW = (expense, settings = budgetSettings) => getExpenseKRW(expense, exchangeRates, settings);
 
@@ -2465,14 +2454,7 @@ function App() {
       .filter(day => day > 0);
     if (!trip?.startDate || availableDays.length === 0) return 1;
 
-    const tripStart = new Date(`${trip.startDate}T00:00:00`);
-    if (Number.isNaN(tripStart.getTime())) return 1;
-
-    const today = new Date();
-    const todayAtMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const tripStartAtMidnight = new Date(tripStart.getFullYear(), tripStart.getMonth(), tripStart.getDate());
-    const todayDay = Math.round((todayAtMidnight - tripStartAtMidnight) / 86400000) + 1;
-
+    const todayDay = tripDayCount(trip.startDate, formatLocalDate(new Date()));
     return availableDays.includes(todayDay) ? todayDay : 1;
   };
 
@@ -2908,75 +2890,95 @@ function App() {
     updateFavoriteCurrencies((favoriteCurrencies || []).filter(currencyCode => currencyCode !== code));
   };
 
-  const syncTripsToCloud = async (newTrips, { requireLocalSave = false, onLocalSave } = {}) => {
-    const generation = markSyncMutation('trip');
-    const changedShares = [];
-    for (const next of newTrips) {
-      if (!next.sharedId || next.localOnly) continue;
-      const previous = trips.find(trip => trip.sharedId === next.sharedId);
-      const queued = sharedWritesRef.current.get(next.sharedId);
-      if (previous && !areSharedTripsEqual(previous, next)) {
-        changedShares.push({ previous: queued?.previous ?? previous, next });
-      }
-    }
+  const syncTripsToCloud = async (newTrips, {
+    requireLocalSave = false, onLocalSave, resolution, prepare, duplicate
+  } = {}) => {
+    const actor = session?.user?.id ?? null;
     setSyncStatus('saving');
-    if (!writeStoredJson(LOCAL_SYNC_TRIPS_KEY, newTrips)) {
-      setSyncStatus("error");
-      if (requireLocalSave) throw new Error('기기 저장 공간을 확인한 뒤 다시 시도해주세요.');
-      setTrips(newTrips);
+    let generation;
+    let saved;
+    // An edit can still be waiting for another tab or its media copies.
+    // Prompt only until this device has saved it, never for background sync.
+    const warnOnLeave = event => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    if (newTrips !== trips || prepare || resolution) window.addEventListener('beforeunload', warnOnLeave);
+    try {
+      saved = await withTripLock(async () => {
+        if (restoreOwnerRef.current !== actor) throw new Error('계정이 변경되었습니다. 여행을 다시 열어 주세요.');
+        const latest = readDeviceTrips(trips);
+        const copies = duplicate ? [duplicate] : [];
+        const onCopy = (source, target) => copies.push({ source, target });
+        const merged = prepare ? prepare(latest) : mergeTripEdits(trips, newTrips, latest, actor, onCopy);
+        if (resolution) {
+          const { trip, choice } = resolution;
+          const current = latest.find(item => item.id === trip.id);
+          if (current?.sharedDraft?.version !== trip.sharedDraft.version || current.sharedDraft.actor !== actor) {
+            setTrips(latest);
+            return null;
+          }
+          merged.trips = latest.map(item => item === current ? resolveShare(item, choice) : item);
+          if (choice === 'server') {
+            const copy = privateCopy(current);
+            onCopy(current, copy);
+            merged.trips.unshift(copy);
+          }
+        }
+        let undoMedia;
+        if (copies.length) {
+          const snapshot = localStorage.getItem(LOCAL_SYNC_TRIPS_KEY);
+          undoMedia = await copyLocalMedia(actor, copies);
+          if (restoreOwnerRef.current !== actor || localStorage.getItem(LOCAL_SYNC_TRIPS_KEY) !== snapshot) {
+            await undoMedia();
+            throw new Error('복사하는 동안 자료가 바뀌었습니다. 최신 여행에서 다시 시도해 주세요.');
+          }
+        }
+        if (!writeStoredJson(LOCAL_SYNC_TRIPS_KEY, merged.trips)) {
+          await undoMedia?.();
+          throw new Error('기기 저장 공간을 확인한 뒤 다시 시도해 주세요.');
+        }
+        generation = markSyncMutation('trip');
+        setTrips(merged.trips);
+        if (merged.conflicts) {
+          setModalConfig({
+            type: 'error', title: '다른 탭에서 먼저 수정했어요',
+            message: '최신 여행을 덮어쓰지 않았습니다. 겹친 수정은 내 수정본으로 따로 보관하며 다른 탭에서 수정한 여행은 삭제하지 않습니다.'
+          });
+          setShowCustomModal(true);
+        }
+        return merged.trips;
+      });
+      if (!saved) {
+        setSyncStatus('saved');
+        return;
+      }
+      onLocalSave?.();
+    } catch (error) {
+      setSyncStatus('error');
+      if (requireLocalSave) throw error;
+      setModalConfig({ type: 'error', title: '기기에 저장하지 못했어요', message: error.message });
+      setShowCustomModal(true);
       return;
+    } finally {
+      window.removeEventListener('beforeunload', warnOnLeave);
     }
-    setTrips(newTrips);
-    onLocalSave?.();
-
     if (!isOnline) {
       setSyncStatus('offline');
       return;
     }
-    
-    const cloudTrips = (newTrips || []).filter(trip => !trip.localOnly);
-
-    const userID = session?.user?.id;
-    if (userID && syncReadyUserRef.current === userID) {
-      const synced = await syncUserRecordCollection('trip', cloudTrips, userID, generation);
+    if (actor && syncReadyUserRef.current === actor) {
+      const synced = await syncUserRecordCollection('trip', saved, actor, generation);
       if (!synced) return;
-    } else if (userID) {
+    } else if (actor) {
       setSyncStatus('local-only');
       return;
     }
+    if (generation === syncWorkRef.current.generation.trip) setSyncStatus('saved');
+  };
 
-    // Publish only the shared trips edited in this action.
-    for (const change of changedShares) {
-      const { previous, next } = change;
-      const id = next.sharedId;
-      if (sharedWritesRef.current.has(id)) {
-        setSyncStatus('error');
-        return;
-      }
-      sharedWritesRef.current.set(id, change);
-      try {
-        const remote = await requestSharedTripApi({ id });
-        if (!remote.updated_at || !areSharedTripsEqual(previous, remote.trip_data)) {
-          throw new Error('공유 일정이 변경되었어요. 최신 일정을 확인한 뒤 편집해주세요.');
-        }
-        await requestSharedTripApi({
-          method: 'PATCH',
-          id,
-          tripData: getShareableTrip(next),
-          expectedUpdatedAt: remote.updated_at,
-          accessToken: session?.access_token || '',
-          managementToken: next.sharedManagementToken || ''
-        });
-      } catch (error) {
-        setModalConfig({ type: 'error', title: '공유 일정 저장 실패', message: error.message });
-        setShowCustomModal(true);
-        setSyncStatus('error');
-        return;
-      } finally {
-        sharedWritesRef.current.delete(id);
-      }
-    }
-    setSyncStatus('saved');
+  const resolveLinkEdit = (trip, choice) => {
+    void syncTripsToCloud(trips, { resolution: { trip, choice } });
   };
 
   useEffect(() => {
@@ -3015,7 +3017,7 @@ function App() {
     copyToClipboard(getSharedTripLink(sharedId), tripId, '공유 링크');
   };
 
-  const shareTrip = async (tripId, { legacy = false } = {}) => {
+  const shareTrip = async (tripId, { legacy = false, confirmed = false } = {}) => {
     const trip = (trips || []).find(t => t.id === tripId);
     if (!trip) return;
     if (trip.localOnly) {
@@ -3032,19 +3034,16 @@ function App() {
       setTeamSource({ actor: session.user.id, trip });
       return;
     }
+    if (!confirmed) {
+      setSharePrompt({ id: tripId, actor: session?.user?.id ?? null });
+      return;
+    }
     try {
-      const data = await requestSharedTripApi({
-        method: 'POST',
-        tripData: getShareableTrip(trip),
-        accessToken: session?.access_token || ''
+      const storeLink = result => syncTripsToCloud(trips, {
+        requireLocalSave: true,
+        prepare: latest => ({ trips: attachLink(latest, trip, result) })
       });
-
-      const newTrips = trips.map(t => t.id === tripId ? {
-        ...t,
-        sharedId: data.id,
-        sharedManagementToken: data.management_token
-      } : t);
-      await syncTripsToCloud(newTrips);
+      const data = await publishLink(trip, requestSharedTripApi, storeLink, session?.access_token);
       copySharedTripLink(data.id, tripId);
       
       setHasTriggeredToast(true);
@@ -3057,9 +3056,17 @@ function App() {
     }
   };
 
-  const stopSharingTrip = async (tripId) => {
-    const trip = (trips || []).find(item => item.id === tripId);
-    if (!trip?.sharedId) return;
+  const canManageLink = trip => Boolean(trip?.sharedId && !isCollaborativeCopy(trip) &&
+    (trip.sharedManagementToken || session?.user?.id));
+
+  const confirmStopSharingTrip = trip => {
+    if (!canManageLink(trip)) return;
+    setSharePrompt({ id: trip.id, actor: session?.user?.id ?? null, revokeId: trip.sharedId });
+  };
+
+  const stopSharingTrip = async (tripId, expectedId) => {
+    const trip = trips.find(item => item.id === tripId);
+    if (!trip?.sharedId || trip.sharedId !== expectedId) return;
     if (!trip.sharedManagementToken && !session?.access_token) {
       setModalConfig({
         type: 'error',
@@ -3071,16 +3078,15 @@ function App() {
     }
 
     try {
-      await requestSharedTripApi({
-        method: 'DELETE',
-        id: trip.sharedId,
-        accessToken: session?.access_token || '',
-        managementToken: trip.sharedManagementToken
+      const latest = readDeviceTrips(trips);
+      if (!latest.some(item => item.id === tripId && item.sharedId === expectedId)) {
+        setTrips(latest);
+        throw new Error('다른 탭에서 공유 링크가 변경되었습니다. 최신 여행에서 다시 확인해 주세요.');
+      }
+      await revokeLink(trip, requestSharedTripApi, session?.access_token);
+      await syncTripsToCloud(trips, {
+        requireLocalSave: true, prepare: latest => ({ trips: detachLink(latest, trip) })
       });
-      const nextTrips = (trips || []).map(item => (
-        item.id === tripId ? removeShareMetadata(item) : item
-      ));
-      await syncTripsToCloud(nextTrips);
       setModalConfig({
         type: 'success',
         title: '공유 해제 완료',
@@ -3125,6 +3131,27 @@ function App() {
     }
   };
 
+  const leaveSharedPreview = tripId => {
+    // Returning to the app or accepting a link must survive a page reload.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('share');
+    window.history.replaceState(window.history.state, '', url);
+    setReadOnlySharedTrip(null);
+    setSharedViewError('');
+    setShowJoinTripModal(false);
+    setJoinTripCode('');
+    if (tripId) {
+      openItinerary(tripId);
+      return;
+    }
+    setActiveTripId(null);
+    setMobileRootTab('trips');
+    setViewMode('trips');
+    setIsMobileHeaderHidden(false);
+    if (windowSize.width < 768) setSheetMode('full');
+    updateTabSnapshot('trips', { viewMode: 'trips', activeTripId: null });
+  };
+
   const joinSharedTrip = async () => {
     const input = joinTripCode.trim();
     let code = input;
@@ -3160,9 +3187,7 @@ function App() {
 
       const existing = trips.find(t => t.sharedId === data.id);
       if (existing && readOnlySharedTrip?.sharedId === data.id) {
-        setReadOnlySharedTrip(null);
-        setShowJoinTripModal(false);
-        openItinerary(existing.id);
+        leaveSharedPreview(existing.id);
         return;
       }
       if (existing) {
@@ -3171,22 +3196,16 @@ function App() {
       }
 
       const joinedTrip = withSyncDisplayDefaults({
-        ...data.trip_data, sharedId: data.id,
-        ...(data.trip_data.shareMode === 'collaborative' && {
-          id: 'shared-' + data.id,
-          sharedSourceTripID: data.trip_data.id
-        })
+        ...data.trip_data, sharedId: data.id, id: 'shared-' + data.id,
+        sharedSourceTripID: data.trip_data.id
       });
       const newTrips = [joinedTrip, ...(trips || [])];
-      await syncTripsToCloud(newTrips);
-      setReadOnlySharedTrip(null);
-      openItinerary(joinedTrip.id);
-      setShowJoinTripModal(false);
-      setJoinTripCode('');
+      await syncTripsToCloud(newTrips, { requireLocalSave: true });
+      leaveSharedPreview(joinedTrip.id);
       setModalConfig({ type: 'success', title: '참여 완료', message: `'${joinedTrip.name}' 일정에 참여했습니다!` });
       setShowCustomModal(true);
-    } catch {
-      setJoinTripError('참여에 실패했습니다. 네트워크 상태와 공유 코드를 확인해주세요.');
+    } catch (error) {
+      setJoinTripError(error.message || '참여에 실패했습니다. 네트워크 상태와 공유 코드를 확인해주세요.');
     } finally {
       setIsJoiningTrip(false);
     }
@@ -3427,14 +3446,11 @@ function App() {
       return;
     }
 
-    const start = new Date(`${startDate}T00:00:00`);
-    const end = new Date(`${endDate}T00:00:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+    const dayCount = tripDayCount(startDate, endDate);
+    if (!dayCount) {
       setCreateTripError('시작일은 종료일보다 늦을 수 없습니다.');
       return;
     }
-
-    const dayCount = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
     if (dayCount > 100) {
       setCreateTripError('여행 기간은 최대 100일까지 설정할 수 있습니다.');
       return;
@@ -3461,7 +3477,12 @@ function App() {
     };
 
     const newTrips = [newTrip, ...(trips || [])];
-    await syncTripsToCloud(newTrips);
+    try {
+      await syncTripsToCloud(newTrips, { requireLocalSave: true });
+    } catch (error) {
+      setCreateTripError(error.message);
+      return;
+    }
     setShowCreateTripModal(false);
     setCreateTripError('');
     setOpenItineraryAfterCreate(false);
@@ -3499,11 +3520,12 @@ function App() {
     try {
       const rows = isReadOnlyTrip ? [] : await localTripMedia(owner, trip.id);
       if (restoreOwnerRef.current !== owner) return;
-      const blob = new Blob([JSON.stringify(portableTrip(trip, rows))], { type: 'application/json' });
+      const backup = portableTrip(isReadOnlyTrip ? publicSchedule(trip) : trip, rows);
+      const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
       if (blob.size > MAX_BACKUP_BYTES) throw new Error('첨부 파일을 포함한 백업은 최대 20 MiB까지 저장할 수 있어요.');
       const safeName = (trip.name || 'travel-plan').replace(/[^\w가-힣-]+/g, '_');
       saveBlobAsFile(blob, safeName + '-backup.json');
-      setModalConfig({ type: 'success', title: '여행 데이터 백업 완료', message: '여행과 이 기기에 보관한 사진·예약 파일을 백업했어요.' });
+      setModalConfig({ type: 'success', title: '여행 데이터 백업 완료', message: isReadOnlyTrip ? '공유된 일정과 예비 장소만 백업했어요.' : '여행과 이 기기에 보관한 사진·예약 파일을 백업했어요.' });
     } catch (error) {
       setModalConfig({ type: 'error', title: '백업 실패', message: error.message });
     }
@@ -3560,7 +3582,7 @@ function App() {
 
   const duplicateTrip = (trip) => {
     if (!trip) return;
-    const duplicateId = getTimestamp().toString();
+    const duplicateId = makeEntityId();
     const tripWithoutShare = removeShareMetadata(trip);
     const duplicate = {
       ...tripWithoutShare,
@@ -3580,8 +3602,9 @@ function App() {
         id: `${duplicateId}-reserve-${itemIndex}`
       }))
     };
-    syncTripsToCloud([duplicate, ...(trips || [])]);
-    openItinerary(duplicateId);
+    void syncTripsToCloud([duplicate, ...trips], {
+      duplicate: { source: trip, target: duplicate }, onLocalSave: () => openItinerary(duplicateId)
+    });
   };
 
   const handleUploadJson = () => {
@@ -3768,26 +3791,16 @@ function App() {
       }
       
       if (startDate && endDate) {
-        const start = new Date(startDate + "T00:00:00");
-        const end = new Date(endDate + "T00:00:00");
-        if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+        const days = tripDayCount(startDate, endDate);
+        if (!days) {
           setEditTripError('시작일은 종료일보다 늦을 수 없습니다.');
           return;
         }
-        if (start <= end) {
-          const diffTime = Math.abs(end - start);
-          const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1;
-          if (diffDays > 100) {
-            setEditTripError('여행 기간은 최대 100일까지 설정할 수 있습니다.');
-            return;
-          }
-          if (diffDays > 0 && diffDays <= 100) {
-             newItinerary = buildItineraryForDayCount(
-               (trips || []).find(trip => trip.id === id)?.itinerary,
-               diffDays
-             );
-          }
+        if (days > 100) {
+          setEditTripError('여행 기간은 최대 100일까지 설정할 수 있습니다.');
+          return;
         }
+        newItinerary = buildItineraryForDayCount(currentTrip?.itinerary, days);
       }
 
       const currentItinerary = currentTrip?.itinerary || [];
@@ -3816,9 +3829,8 @@ function App() {
         return t;
       });
       
-      syncTripsToCloud(nextTrips);
+      void syncTripsToCloud(nextTrips, { onLocalSave: cancelEditTrip });
     }
-    cancelEditTrip();
   };
 
   const handleInlineDelete = (e, id, deleteAction) => {
@@ -3836,31 +3848,35 @@ function App() {
 
   const deleteTrip = async (id) => {
     const tripToDelete = (trips || []).find(trip => trip.id === id);
-    if (tripToDelete?.sharedId && tripToDelete.sharedManagementToken) {
-      try {
-        await requestSharedTripApi({
-          method: 'DELETE',
-          id: tripToDelete.sharedId,
-          accessToken: session?.access_token || '',
-          managementToken: tripToDelete.sharedManagementToken
-        });
-      } catch (error) {
-        setModalConfig({
-          type: 'error',
-          title: '공유 데이터 삭제 실패',
-          message: `${error.message || '공유를 해제하지 못했습니다.'} 공유 사본이 남지 않도록 다시 시도한 뒤 여행을 삭제해주세요.`
-        });
-        setShowCustomModal(true);
-        return;
+    if (!tripToDelete) return;
+    const ownsLink = Boolean(tripToDelete.sharedId && tripToDelete.sharedManagementToken);
+    let remaining;
+    try {
+      const latest = readDeviceTrips(trips);
+      if (!canRemoveTrip(latest, tripToDelete)) {
+        setTrips(latest);
+        throw new Error('다른 탭에서 여행이 변경되었습니다. 최신 내용을 확인한 뒤 삭제해 주세요.');
       }
+      if (ownsLink) await revokeLink(tripToDelete, requestSharedTripApi, session?.access_token);
+      const proposed = trips.filter(item => item.id !== id);
+      await syncTripsToCloud(proposed, {
+        requireLocalSave: true,
+        prepare: stored => {
+          const merged = mergeTripEdits(trips, proposed, stored, session?.user?.id ?? null);
+          // A concurrent edit during revocation is kept locally, with the old link removed.
+          if (ownsLink) merged.trips = detachLink(merged.trips, tripToDelete);
+          remaining = merged.trips;
+          return merged;
+        }
+      });
+    } catch (error) {
+      setModalConfig({ type: 'error', title: '여행 삭제 실패', message: error.message || '여행을 삭제할 수 없어요.' });
+      setShowCustomModal(true);
+      return;
     }
-
-    const newTrips = (trips || []).filter(t => t.id !== id);
-    // Wait for cloud sync to finish before any UI navigation
-    await syncTripsToCloud(newTrips);
-    
+    if (remaining.some(item => item.id === id)) return;
     if (activeTripId === id) {
-      const nextActiveTripId = newTrips.length > 0 ? newTrips[0].id : null;
+      const nextActiveTripId = remaining[0]?.id ?? null;
       setActiveTripId(nextActiveTripId);
       setIsMobileHeaderHidden(false);
       setMobileRootTab('trips');
@@ -4204,7 +4220,7 @@ function App() {
   };
 
 
-  const updateItineraryItem = (dayNumber, itemId, updates) => {
+  const updateItineraryItem = (dayNumber, itemId, updates, onLocalSave) => {
     const sourceDayNum = parseDay(dayNumber);
     const destinationIsReserve = updates.day === 'reserve';
     const destinationDayNum = destinationIsReserve ? null : parseDay(updates.day ?? dayNumber);
@@ -4240,7 +4256,7 @@ function App() {
         : { ...t, itinerary: newItin };
     });
     rememberTripForUndo((trips || []).find(trip => trip.id === activeTripId));
-    syncTripsToCloud(nextTrips);
+    void syncTripsToCloud(nextTrips, { onLocalSave });
   };
 
   const moveItineraryItem = (dayNumber, itemId, direction) => {
@@ -4307,12 +4323,12 @@ function App() {
   };
 
   const updateChecklist = (nextChecklist) => {
-    updateActiveTrip({ checklist: nextChecklist });
+    return updateActiveTrip({ checklist: nextChecklist });
   };
 
-  const toggleChecklistItem = (itemId) => {
+  const toggleChecklistItem = (itemId, checked) => {
     const checklist = Array.isArray(activeTrip?.checklist) ? activeTrip.checklist : getDefaultChecklist();
-    updateChecklist(checklist.map(item => item.id === itemId ? { ...item, checked: !item.checked } : item));
+    return updateChecklist(checklist.map(item => item.id === itemId ? { ...item, checked } : item));
   };
 
   const addChecklistItem = () => {
@@ -5244,10 +5260,7 @@ function App() {
           <span>{checklist.filter(item => item.checked).length}/{checklist.length} 완료</span>
         </header>
         {checklist.map(item => (
-          <label key={item.id}>
-            <input type="checkbox" checked={Boolean(item.checked)} onChange={() => toggleChecklistItem(item.id)} disabled={isReadOnlyTrip} />
-            <span>{item.label}</span>
-          </label>
+          <TripChecklistItem key={item.id} item={item} readOnly={isReadOnlyTrip} onToggle={toggleChecklistItem} />
         ))}
         {!isReadOnlyTrip && <form onSubmit={event => { event.preventDefault(); addChecklistItem(); }}>
           <input value={checklistDraft} onChange={event => setChecklistDraft(event.target.value)}
@@ -5534,7 +5547,7 @@ function App() {
                     setShowJoinTripModal(true);
                   }}>공동 편집 참여</button>
                 )}
-                <button type="button" onClick={() => { setReadOnlySharedTrip(null); setActiveTripId(null); setMobileRootTab('trips'); setViewMode('trips'); updateTabSnapshot('trips', { viewMode: 'trips', activeTripId: null }); window.history.replaceState({}, '', window.location.pathname); }}>내 여행으로</button>
+                <button type="button" onClick={() => leaveSharedPreview()}>내 여행으로</button>
               </div>
             )}
             {sharedViewError && !isReadOnlyTrip && (
@@ -5597,33 +5610,11 @@ function App() {
                       {copiedId === activeTrip?.id ? <Check size={14} color="#10b981" /> : (activeTrip?.sharedId ? <Users size={14} /> : <Share2 size={14} />)}
                       {copiedId === activeTrip?.id ? "복사됨" : (activeTrip?.sharedId ? (isCollaborativeCopy(activeTrip) ? "공동 편집본" : "공유 중") : "초대")}
                     </button>
-                    {activeTrip?.sharedId && (activeTrip?.sharedManagementToken || session?.user?.id) && (
-                      <button
-                        type="button"
-                        onClick={(event) => handleInlineDelete(
-                          event,
-                          `unshare-${activeTrip.id}`,
-                          () => stopSharingTrip(activeTrip.id)
-                        )}
-                        style={{
-                          height: '40px',
-                          minWidth: confirmDeleteId === `unshare-${activeTrip.id}` ? '66px' : '40px',
-                          padding: confirmDeleteId === `unshare-${activeTrip.id}` ? '0 10px' : 0,
-                          backgroundColor: confirmDeleteId === `unshare-${activeTrip.id}` ? '#ef4444' : '#fff1f2',
-                          borderRadius: '12px',
-                          border: '1px solid #fecdd3',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: confirmDeleteId === `unshare-${activeTrip.id}` ? 'white' : '#be123c',
-                          fontSize: '10px',
-                          fontWeight: '900'
-                        }}
-                        title={confirmDeleteId === `unshare-${activeTrip.id}` ? '공유 해제 확인' : '공유 링크와 서버 사본 삭제'}
-                        aria-label={`${activeTrip.name} 공유 해제`}
-                      >
-                        {confirmDeleteId === `unshare-${activeTrip.id}` ? '해제 확인' : <X size={15} />}
+                    {canManageLink(activeTrip) && (
+                      <button type="button" className="trip-stop-sharing"
+                        onClick={() => confirmStopSharingTrip(activeTrip)}
+                        title="공유 링크와 서버 사본 삭제" aria-label="현재 일정 공유 해제">
+                        <X size={15} aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -5648,6 +5639,9 @@ function App() {
               div::-webkit-scrollbar { display: none; }
             `}</style>
 
+            {!isReadOnlyTrip && pendingShares.length > 0 && (
+              <SharedEditNotices trips={pendingShares} online={isOnline} resolve={resolveLinkEdit} />
+            )}
             {shouldShowMobileContextBar({ isBottomNavigationViewport, viewMode }) && (
               <div className="mobile-context-bar">
                 <button
@@ -5753,14 +5747,9 @@ function App() {
                               </button>
                             </div>
                           ) : (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', width: '100%', gap: '12px' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px', flex: 1, minWidth: 0 }}>
-                                <h3 style={{ fontSize: '18px', fontWeight: '900', color: '#111827', margin: 0, width: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {tripDisplayTitle(trip)}
-                                </h3>
-                              </div>
-                              
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                            <div className="trip-list-heading">
+                              <h3 title={tripDisplayTitle(trip)}>{tripDisplayTitle(trip)}</h3>
+                              <div className="trip-list-tools">
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', borderRight: '1px solid #f3f4f6', paddingRight: '8px' }}>
                                   <button 
                                     type="button"
@@ -5835,6 +5824,15 @@ function App() {
                             </div>
                           )}
                         </div>
+                        {canManageLink(trip) && (
+                          <div className="trip-link-status">
+                            <span><Link2 size={14} aria-hidden="true" />링크로 일정 공유 중</span>
+                            <button type="button" className="trip-stop-sharing" aria-label={`${trip.name} 공유 해제`}
+                              onClick={event => { event.stopPropagation(); confirmStopSharingTrip(trip); }}>
+                              공유 해제
+                            </button>
+                          </div>
+                        )}
                         <div style={{ display: 'flex', gap: '12px', fontSize: '11px', fontWeight: '800', color: '#6b7280', flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
                               <Calendar size={13} color="#9ca3af" /> 
@@ -6020,7 +6018,7 @@ function App() {
                       onClick={() => exportTripBackupAsJson(activeTrip)}
                       type="button"
                       aria-label="여행 데이터 백업 내보내기"
-                      title="일정·지출·예산이 포함된 여행 데이터 백업"
+                      title={isReadOnlyTrip ? '공유 일정만 백업' : '일정·지출·예산이 포함된 여행 데이터 백업'}
                       style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: '800', color: '#64748b', backgroundColor: '#f8fafc', padding: '8px 12px', borderRadius: '14px', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}
                     >
                       <Download size={14} /> 데이터 백업
@@ -6051,7 +6049,7 @@ function App() {
                     }}>{option.label}</button>)}
                 </div>
 
-                <p className="itinerary-read-only-note"><LockKeyhole size={13} style={{ verticalAlign: '-2px', marginRight: '4px' }} />읽기 전용 공유 일정입니다. 일정과 지출은 확인만 할 수 있습니다.</p>
+                <p className="itinerary-read-only-note"><LockKeyhole size={13} style={{ verticalAlign: '-2px', marginRight: '4px' }} />읽기 전용입니다. 일정과 예비 장소만 표시됩니다.</p>
 
                 {todayItinerarySummary && (
                   <div className="today-next-card" style={{ marginBottom: '18px', padding: '16px 18px', borderRadius: '18px', background: 'linear-gradient(135deg, #eff6ff, #f8fafc)', border: '1px solid #dbeafe' }}>
@@ -6808,7 +6806,7 @@ function App() {
             </div>
             <div>
               <h4 style={{ margin: '0 0 4px 0', fontSize: '14px', fontWeight: '900', color: '#a78bfa' }}>공유 링크 복사됨</h4>
-              <p style={{ margin: 0, fontSize: '12px', fontWeight: '700', color: '#d1d5db', lineHeight: 1.4 }}>링크를 받은 사람은 일정을 보고 수정할 수 있습니다.<br/>공유 중 화면의 해제 버튼으로 링크를 폐기할 수 있어요.</p>
+              <p style={{ margin: 0, fontSize: '12px', fontWeight: '700', color: '#d1d5db', lineHeight: 1.4 }}>링크를 받은 사람은 일정을 보고 수정할 수 있습니다.<br/>내 여행에서 공유 해제를 누르면 링크를 폐기할 수 있어요.</p>
             </div>
             <button 
               aria-label="알림 닫기"
@@ -7251,6 +7249,15 @@ function App() {
         </div>
       )}
 
+      {promptTrip && (
+        <LinkShareDialog trip={promptTrip} revoking={Boolean(sharePrompt.revokeId)}
+          onCancel={() => setSharePrompt(null)}
+          onConfirm={async () => {
+            if (sharePrompt.revokeId) await stopSharingTrip(promptTrip.id, sharePrompt.revokeId);
+            else await shareTrip(promptTrip.id, { legacy: true, confirmed: true });
+            setSharePrompt(null);
+          }} />
+      )}
       {teamSource && teamSource.actor === session?.user?.id && (
         <Suspense fallback={<p role="status">공동 여행을 불러오고 있어요.</p>}>
           <TeamBoard key={teamSource.actor} actor={teamSource.actor} rpc={teamRequest}
@@ -7643,9 +7650,10 @@ function App() {
           onChange={setEditingTimeItem}
           onClose={() => setEditingTimeItem(null)}
           onSave={updates => {
-            updateItineraryItem(editingTimeItem.sourceDay, editingTimeItem.id, updates);
-            if (updates.day === 'reserve') setActiveDay('reserve');
-            setEditingTimeItem(null);
+            updateItineraryItem(editingTimeItem.sourceDay, editingTimeItem.id, updates, () => {
+              if (updates.day === 'reserve') setActiveDay('reserve');
+              setEditingTimeItem(null);
+            });
           }}
         />
       )}
@@ -7698,17 +7706,9 @@ function App() {
       )}
       {/* Custom Modal (Success/Error) */}
       {showCustomModal && (
-        <div role="dialog" aria-modal="true" aria-label={modalConfig.title || '알림'} style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(15, 23, 42, 0.4)', backdropFilter: 'blur(8px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          zIndex: 5000, padding: '20px', animation: 'fadeIn 0.2s ease-out'
-        }}>
-          <div style={{
-            backgroundColor: 'white', borderRadius: '32px', width: '100%', maxWidth: '360px',
-            padding: '32px 24px', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
-            textAlign: 'center', animation: 'slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1)'
-          }}>
+        <dialog ref={feedbackRef} className="trip-feedback-dialog" aria-label={modalConfig.title || '알림'}
+          onCancel={() => setShowCustomModal(false)}>
+          <div>
             <div style={{
               width: '64px', height: '64px', 
               backgroundColor: modalConfig.type === 'success' ? '#f0fdf4' : '#fef2f2', 
@@ -7737,7 +7737,7 @@ function App() {
               확인
             </button>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* JSON Paste Modal */}

@@ -9,6 +9,8 @@ const repeat = Number(process.argv[2] || 3);
 try {
   await assert.rejects(sql("set role anon;select public.tripplot_team('list','{}')"), /permission denied/);
   await assert.rejects(sql('set role authenticated;select * from public.team_entries'), /permission denied/);
+  await assert.rejects(sql("set role authenticated;select code from public.team_invites"), /permission denied/);
+  assert.equal(await sql("select count(*) from pg_class where relnamespace='public'::regnamespace and relname like 'team_%' and relrowsecurity"), '6');
   for (let round = 0; round < repeat; round++) {
     const id = uuid(),
       a = row('오사카성'),
@@ -24,13 +26,31 @@ try {
       [editor, 'editor'],
       [viewer, 'viewer'],
     ]) {
-      const { code } = await request(owner, 'invite', { role });
+      const cursor = (await request(owner, 'open')).cursor;
+      const previous = await request(owner, 'invite', { role });
+      const { code, expiresAt } = await request(owner, 'invite', { role });
       assert.ok(code);
+      const status = (inviteCode, since = cursor) => request(owner, 'open', { since, inviteCode });
+      assert.equal((await status(previous.code)).inviteActive, false);
+      assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 86400000);
+      assert.deepEqual(await status(code), { status: 'unchanged', inviteActive: true });
       assert.equal((await call(account, 'join', { code })).id, id);
+      assert.equal((await status(code)).inviteActive, false);
+      assert.equal((await request(account, 'open', { inviteCode: code })).inviteActive, undefined);
       assert.equal((await call(stranger, 'join', { code })).status, 'invalid');
     }
     const open = (actor) => request(actor, 'open');
     const first = await open(owner);
+    const check = (code) => request(owner, 'open', { since: first.cursor, inviteCode: code });
+    const unused = await request(owner, 'invite', { role: 'viewer' });
+    const cancelled = await request(owner, 'invite', { role: 'editor' });
+    assert.equal((await check(unused.code)).inviteActive, true);
+    await sql("update public.team_invites set expires_at = now() - interval '1 second' where access = 'viewer'");
+    assert.equal((await check(unused.code)).inviteActive, false);
+    assert.equal((await check(cancelled.code)).inviteActive, true);
+    await request(owner, 'cancel');
+    assert.equal((await check(cancelled.code)).inviteActive, false);
+    assert.equal((await call(stranger, 'join', { code: unused.code })).status, 'invalid');
     assert.equal(first.items.length, 2);
     assert.equal(first.members.length, 3);
     assert.equal((await request(editor, 'invite', { role: 'editor' })).status, 'forbidden');

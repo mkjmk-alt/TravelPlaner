@@ -47,7 +47,7 @@ APK: `android/nativepreview/build/outputs/apk/debug/nativepreview-debug.apk`.
 일정·백업의 사용법과 검증 범위는 [2단계 검증 기록](docs/native-itinerary-transfer-verification.md)에 정리합니다.
 지도·저장·자유 분할 및 로컬 키 설정과 미검증 항목은 [3단계 검증 기록](docs/native-maps-saved-split-verification.md)을 참고하세요. 새 Google 검색 장소는 직접 입력한 정보와 placeID만 백업하며, 현재 웹에서 그 참조의 위치 자동 복원은 지원하지 않습니다.
 
-공유 일정은 브라우저에서 Supabase 테이블에 직접 접근하지 않고 같은 원본의 `/api/shared-trips` Pages Function을 사용합니다. 공유 URL의 UUID가 접근 권한 역할을 하며, 공동 편집 내용은 15초 간격으로 동기화됩니다. 서버 함수와 RLS 배포 순서는 [네이티브 앱 개발 및 출시 가이드](docs/native-app.md#공유-일정-api와-rls)에 정리되어 있습니다.
+[공동 여행과 링크 공유 검사 방법](docs/공동여행-반복테스트.md)에서 계정 두 개로 연습하고 자동 검사를 반복할 수 있습니다. 로그인한 공동 여행은 멤버별 권한과 항목별 충돌 처리를 지원합니다. 기존 링크는 `/api/shared-trips`를 통해 공개 일정만 공유합니다. 전송하지 못한 수정은 기기에 보관하며, 다른 사람이 먼저 저장했을 때는 두 내용을 확인한 뒤 선택합니다. 서버 설정은 [공유 일정 API와 RLS](docs/native-app.md#공유-일정-api와-rls)를 참고하세요.
 
 ## 웹앱 실행
 

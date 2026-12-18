@@ -8,16 +8,20 @@ export function tripDisplayTitle(trip) {
 
 export function removeShareMetadata(trip) {
   const local = { ...trip };
-  for (const field of ['sharedId', 'sharedManagementToken', 'sharedSourceTripID', 'shareMode']) delete local[field];
+  for (const field of ['sharedId', 'sharedManagementToken', 'sharedDraft', 'sharedSourceTripID', 'shareMode']) delete local[field];
   return local;
 }
 
-// Older backups could retain a link code in the ID even without sharedId.
+// Old copies can retain the link code in their ID even after detaching.
+export function containsLinkID(id, sharedId) {
+  return Boolean((sharedId && id === 'shared-' + sharedId) ||
+    /^shared-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id));
+}
+
 export function privateBackupTrip(trip) {
   const copy = removeShareMetadata(trip);
   delete copy.localOnly;
-  if ((trip.sharedId && trip.id === 'shared-' + trip.sharedId) ||
-      /^shared-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(trip.id)) delete copy.id;
+  if (containsLinkID(trip.id, trip.sharedId)) delete copy.id;
   return copy;
 }
 
@@ -25,6 +29,12 @@ function validDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '';
+}
+
+// Date-only ISO strings parse at UTC midnight, independent of the device's DST offset.
+export function tripDayCount(start, end) {
+  if (!validDate(start) || !validDate(end) || start > end) return 0;
+  return (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
 }
 
 export function getTripStatus(trip, today) {

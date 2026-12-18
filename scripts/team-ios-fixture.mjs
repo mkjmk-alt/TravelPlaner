@@ -5,7 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { actors, startDatabase } from './team-postgres.mjs';
 
 const db = await startDatabase();
-const [owner, actor] = actors;
+const [owner, actor, invitee] = actors;
+const missing = process.argv.includes('--missing');
+const consumeInvitation = process.argv.includes('--consume-invite');
+let visibleInvitation;
 const id = randomUUID();
 const address = '127.0.0.1:19476';
 const changeRole = (role) => db.call(owner, 'role', { id, member: actor, role });
@@ -29,6 +32,7 @@ const app = createServer(async (request, response) => {
       });
     if (path !== '/rest/v1/rpc/tripplot_team') return reply([]);
     if (request.headers.authorization !== 'Bearer fixture-test') return reply({}, 401);
+    if (missing) return reply({ code: 'PGRST202', message: 'Team function unavailable' }, 404);
     let text = '';
     for await (const chunk of request) text += chunk;
     const { p_action: action, p_input: input } = JSON.parse(text);
@@ -38,6 +42,16 @@ const app = createServer(async (request, response) => {
     }
     if (action === 'write' && input.id === id && !denied) await changeRole('viewer');
     const result = await db.call(actor, action, input);
+    // Allow a full refresh interval for the owner to see the active code before joining.
+    if (consumeInvitation && action === 'open' && result.inviteActive && input.inviteCode) {
+      if (visibleInvitation === input.inviteCode) {
+        const accepted = await db.call(invitee, 'join', { code: input.inviteCode });
+        if (accepted.status !== 'ok') throw new Error('Could not consume test invitation');
+        visibleInvitation = undefined;
+      } else {
+        visibleInvitation = input.inviteCode;
+      }
+    }
     if (action === 'join' && result.id === id) joined = true;
     if (action === 'write' && input.id === id && result.status === 'forbidden') denied = true;
     if (action === 'open' && input.id === id && denied && !restored && result.role === 'viewer') {

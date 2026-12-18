@@ -319,3 +319,68 @@ test('requires a saved baseline before a legacy shared edit can write', async ()
     assert.equal(writes, 0);
   } finally { globalThis.fetch = old; }
 });
+
+test('old and new shared links only transport public itinerary fields, even for stale clients', async () => {
+  const privateTrip = {
+    ...tripData, country: '대한민국', shareMode: 'collaborative',
+    journalEntries: [{ body: 'private' }], expenses: [{ memo: 'private' }],
+    travelDetails: { stayAddress: 'private', flightNumber: 'private' },
+    checklist: [{label:'private'}], sharedManagementToken: 'private', sharedId: 'private',
+    sharedDraft: { base: 'private' }, extra: 'private', lodgings: ['private'],
+    itinerary: [{ day: 1, memo: 'private', items: [{
+      id: 'place1', name: '전망대', time: '11:00', loc: '제주', lat: 33.5, lng: 126.5,
+      memo: 'private', reservation: 'private', emoji: { data: 'private' }, attachments: ['private']
+    }] }],
+    reserveItems: [{ id: 'place2', name: '해변', menuUrl: 'private' }]
+  };
+  const timestamp = '2026-09-01T00:00:00Z';
+  const oldFetch = globalThis.fetch;
+  try {
+    const writes = [];
+    globalThis.fetch = async (_url, options) => {
+      if (options.body) writes.push(JSON.parse(options.body).trip_data);
+      return jsonResponse([{ id: tripId, trip_data: privateTrip, updated_at: timestamp }]);
+    };
+    for (const [method, handler] of [['GET', onRequestGet], ['POST', onRequestPost], ['PATCH', onRequestPatch]]) {
+      const body = method === 'GET' ? undefined : { trip_data: privateTrip, expected_updated_at: timestamp };
+      const response = await handler({ request: makeRequest(method, { id: tripId, body }), env });
+      const data = (await response.json()).trip.trip_data;
+      assert.equal(data.shareMode, 'collaborative');
+      assert.equal(data.itinerary[0].items[0].time, '11:00');
+      assert.equal(data.reserveItems[0].name, '해변');
+      assert.doesNotMatch(JSON.stringify(data), /private/, method);
+    }
+    assert.equal(writes.length, 2);
+    assert.doesNotMatch(JSON.stringify(writes), /private/);
+    assert.equal(privateTrip.journalEntries[0].body, 'private');
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('a missing or damaged day cannot replace a working schedule with an empty one', async () => {
+  const original = globalThis.fetch;
+  let writes = 0;
+  globalThis.fetch = async () => {
+    writes++;
+    return jsonResponse([{ id: tripId, trip_data: tripData, updated_at: null }]);
+  };
+  try {
+    for (const bad of [
+      { expenses: [{}] }, { ...tripData, name: ' ' }, { ...tripData, itinerary: [null] },
+      { ...tripData, itinerary: [{ day: 1, items: {} }] },
+      { ...tripData, itinerary: [{ day: 1, items: [null] }] },
+      { ...tripData, reserveItems: 'incomplete' },
+      { ...tripData, shareMode: 'unsupported' }
+    ]) {
+      const body = { trip_data: bad, expected_updated_at: '2026-12-01T00:00:00Z' };
+      const created = await onRequestPost({ request: makeRequest('POST', { body }), env });
+      assert.equal(created.status, 400);
+      const patched = await onRequestPatch({ request: makeRequest('PATCH', { id: tripId, body }), env });
+      assert.equal(patched.status, 400);
+    }
+    assert.equal(writes, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

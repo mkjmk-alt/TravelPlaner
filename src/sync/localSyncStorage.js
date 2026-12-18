@@ -40,6 +40,7 @@ export function comparableSyncPayload(type, payload) {
   const display = withSyncDisplayDefaults(payload);
   delete display.updatedAt;
   delete display.sharedManagementToken;
+  delete display.sharedDraft;
   delete display.localOnly;
   return display;
 }

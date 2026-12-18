@@ -33,3 +33,16 @@ test('identifies a collaborative copy without renaming its source or retaining l
   assert.deepEqual(removeShareMetadata(copy), { id: 'shared-code', name: original.name });
   assert.equal(copy.sharedId, 'code');
 });
+
+test('inclusive calendar days stay identical across both daylight saving transitions', async () => {
+  const { tripDayCount } = await import('../src/tripWorkflow.js');
+  assert.equal(typeof tripDayCount, 'function');
+  assert.equal(tripDayCount('2026-11-01', '2026-11-02'), 2);
+  assert.equal(tripDayCount('2026-03-08', '2026-03-09'), 2);
+  assert.equal(tripDayCount('2028-02-28', '2028-03-01'), 3);
+  assert.equal(tripDayCount('2026-04-01', '2026-04-01'), 1);
+  assert.equal(tripDayCount('2026-04-02', '2026-04-01'), 0);
+  assert.equal(tripDayCount('2026-02-29', '2026-03-01'), 0);
+  assert.equal(tripDayCount('', ''), 0);
+  assert.equal(tripDayCount('2026-09-01', '2026-12-09'), 100);
+});

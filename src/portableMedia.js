@@ -56,6 +56,44 @@ export function localTripMedia(account, trip) {
   return transaction('readonly', store => store.index('trip').getAll([account || 'guest', trip]));
 }
 
+// A remote removal needs only the owner IDs, not the file contents.
+export async function localReservationOwners(account, trip) {
+  const prefix = [account || 'guest', trip, 'reservation'];
+  const keys = await transaction('readonly', store => store.getAllKeys(IDBKeyRange.bound(prefix, [...prefix, []])));
+  return new Set(keys.map(key => key[3]));
+}
+
+// A duplicate has a new trip ID and may have new stop IDs. Copy only this
+// account's linked rows. No file bytes enter a trip, link or sync operation.
+export async function copyLocalMedia(account, copies) {
+  const inserted = [];
+  await transaction('readwrite', store => {
+    for (const { source, target } of copies) {
+      const places = tripItems(target);
+      const ids = new Map(tripItems(source).map((item, i) => [item.id, places[i]?.id]));
+      const journals = new Set((target.journalEntries || []).map(entry => entry.id));
+      const request = store.index('trip').openCursor([account || 'guest', source.id]);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const row = cursor.value;
+        const owner = row.kind === 'photo' && journals.has(row.owner) ? row.owner
+          : row.kind === 'reservation' ? ids.get(row.owner) : undefined;
+        if (validID(owner)) {
+          store.add({ ...row, trip: target.id, owner });
+          inserted.push([row.account, target.id, row.kind, owner, row.id]);
+        }
+        cursor.continue();
+      };
+    }
+  });
+  return () => removeInsertedMedia(inserted);
+}
+
+async function removeInsertedMedia(keys) {
+  if (keys.length) await transaction('readwrite', store => { for (const key of keys) store.delete(key); });
+}
+
 export function localAlbumPhotos(account, trip) {
   const prefix = [account || 'guest', trip, 'photo'];
   return transaction('readonly', store => store.getAll(IDBKeyRange.bound(prefix, [...prefix, []])));
@@ -119,6 +157,7 @@ export function getPrivateCloudTrip(trip) {
   }
   // The creator-only revocation secret must remain in this device's local storage.
   delete cloudTrip.sharedManagementToken;
+  delete cloudTrip.sharedDraft;
   return cloudTrip;
 }
 
@@ -185,7 +224,5 @@ export async function persistBackupMedia(data, target, account, existing = false
       };
     }
   });
-  return async () => {
-    if (inserted.length) await transaction('readwrite', store => { for (const key of inserted) store.delete(key); });
-  };
+  return () => removeInsertedMedia(inserted);
 }

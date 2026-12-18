@@ -15,8 +15,8 @@ const { output } = Array.isArray(built) ? built[0] : built;
 const js = output.find((file) => file.type === 'chunk').code;
 const css = output.find((file) => file.fileName.endsWith('.css')).source;
 const port = Number(process.env.TEAM_PORT || 4186);
-const host = '127.0.0.1:' + port;
-const origin = 'http://' + host;
+let host;
+let origin;
 const { call, stop } = await startDatabase();
 const app = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -70,4 +70,10 @@ app.once('error', async (error) => {
   process.exitCode = 1;
   await shutdown();
 });
-app.listen(port, '127.0.0.1', () => console.log('TripPlot 공동 여행 연습', origin));
+app.listen(port, '127.0.0.1', () => {
+  // Port zero gives browser tests an isolated port alongside an open practice room.
+  host = '127.0.0.1:' + app.address().port;
+  origin = 'http://' + host;
+  console.log('TripPlot 공동 여행 연습', origin);
+  process.send?.({ origin });
+});

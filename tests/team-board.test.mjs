@@ -58,7 +58,7 @@ test('conflicts retain the draft, rebase only after choice, and allow unrelated 
   const [block] = await q.flush(async (x) =>
     x.item.id === 'p' ? { status: 'conflict', current: remote } : { status: 'ok' },
   );
-  assert.deepEqual(q.all(), [edit]);
+  assert.deepEqual(q.all(), [{ ...edit, rejection: { status: 'conflict', current: remote } }]);
   q.resolve(block, true);
   assert.equal(q.all()[0].revision, 4);
   assert.equal(q.all()[0].item.data.time, '16:00');
@@ -145,4 +145,43 @@ test('join with only an ID, update from the first open and keep existing entries
   const full = teamListWith(saved, { id: 'new', name: '오사카', role: 'editor', items: [place] });
   assert.deepEqual(full, [{ id: 'new', name: '오사카', role: 'editor' }, ...local]);
   assert.deepEqual(teamListWith(full, { id: 'new' }), full);
+});
+
+test('a held conflict survives reopening without sending again, while an unrelated edit goes through', async () => {
+  const db = storage();
+  const first = teamQueue(db, 'a', 'trip');
+  const mine = teamChange(place, { ...place.data, time: '16:00' });
+  first.add(mine);
+  const remote = { ...place, revision: 4 };
+  await first.flush(async () => ({status:'conflict',current:remote}));
+  const second = teamQueue(db, 'a', 'trip');
+  second.add(teamChange({ ...place, id: 'other' }, place.data));
+  const sent = [];
+  const send = async (x) => { sent.push(x.item.id); return { status: 'ok' }; };
+  await second.flush(send);
+  const [blocked] = await second.flush(send);
+  assert.deepEqual(sent, ['other']);
+  assert.equal(blocked.status, 'conflict');
+  assert.deepEqual(blocked.current, remote);
+  assert.deepEqual(teamRows([remote], second.all(), []), [remote]);
+  second.resolve(blocked, true);
+  const [next] = second.all();
+  assert.equal(next.revision, 4);
+  assert.ok(!next.rejection);
+  await second.flush(send);
+  assert.deepEqual(sent, ['other', 'p']);
+});
+
+test('a remote deletion or invalid payload stays blocked until a decision, even after reload', async () => {
+  for (const result of [{status:'conflict',current:null}, {status:'invalid'}]) {
+    const db = storage();
+    const q = teamQueue(db, 'a', 'trip');
+    q.add(teamChange(place, place.data));
+    await q.flush(async () => result);
+    const reopened = teamQueue(db, 'a', 'trip');
+    const [issue] = await reopened.flush(() => assert.fail('automatic resend'));
+    assert.equal(issue.status, result.status);
+    reopened.resolve(issue, false);
+    assert.deepEqual(q.all(), []);
+  }
 });

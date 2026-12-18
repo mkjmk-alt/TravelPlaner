@@ -85,6 +85,7 @@ declare
   access_level text;
   room public.team_trips%rowtype;
   invitation public.team_invites%rowtype;
+  invite_state jsonb := '{}'::jsonb;
   entry public.team_entries%rowtype;
   undo_row public.team_undo%rowtype;
   item jsonb := p_input->'item';
@@ -153,8 +154,18 @@ begin
   end if;
   if access_level is null then return failure; end if;
   if p_action='open' then
-    if (p_input->>'since')::bigint=room.cursor then return '{"status":"unchanged"}'; end if;
-    return ok || jsonb_build_object('id',tid,'role',access_level,'name',room.name,'cursor',room.cursor,
+    -- Expiration, cancellation and replacement do not advance the trip cursor.
+    -- Only confirm the owner's current code. Never expose codes in a snapshot.
+    if access_level='owner' and p_input ? 'inviteCode' then
+      invite_state := jsonb_build_object('inviteActive', exists (
+        select 1 from public.team_invites where trip_id=tid
+          and code=(p_input->>'inviteCode')::uuid and expires_at>clock_timestamp()
+      ));
+    end if;
+    if (p_input->>'since')::bigint=room.cursor then
+      return '{"status":"unchanged"}'::jsonb || invite_state;
+    end if;
+    return ok || invite_state || jsonb_build_object('id',tid,'role',access_level,'name',room.name,'cursor',room.cursor,
       'undo',(select jsonb_build_object('operation',u.operation,'name',coalesce(e.data,u.before_data)->>'name')
         from public.team_undo u join public.team_entries e on e.trip_id=u.trip_id and e.id=u.entry_id
         where u.trip_id=tid and u.actor_id=actor and e.revision=u.expected
@@ -216,7 +227,8 @@ begin
     insert into public.team_invites(trip_id,access) values(tid,p_input->>'role')
       on conflict(trip_id,access) do update set code=gen_random_uuid(),expires_at=now()+interval '24 hours'
       returning * into invitation;
-    return ok || jsonb_build_object('code',invitation.code);
+    return ok || jsonb_build_object('code',invitation.code,
+      'expiresAt',floor(extract(epoch from invitation.expires_at)*1000)::bigint);
   elsif p_action='cancel' then
     delete from public.team_invites where trip_id=tid;
     return ok;

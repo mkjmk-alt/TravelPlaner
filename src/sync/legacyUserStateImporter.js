@@ -86,6 +86,7 @@ export function convertLegacyUserStateRows(userID, rows, comparablePayload = (_t
         delete payload.localOnly;
         // A creator-only secret must never be copied into cross-device sync records.
         delete payload.sharedManagementToken;
+        delete payload.sharedDraft;
       } else {
         const place = savedPlaceAddress(entry);
         const legacyID = historicalSavedPlaceID(entry);

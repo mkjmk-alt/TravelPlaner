@@ -70,7 +70,11 @@ self.addEventListener('fetch', (event) => {
       }
       return response;
     } catch {
-      const cached = await caches.match(event.request);
+      // Module fetches can carry an Origin header that the precache did not
+      // send. A built file's fingerprint identifies its bytes independently
+      // of Vary: Origin. Never relax matching for API data or unversioned URLs.
+      const builtAsset = /^\/assets\/[^/]+-[\w-]{8,}\.(?:js|css)$/.test(requestUrl.pathname);
+      const cached = await caches.match(event.request, { ignoreVary: builtAsset });
       if (isDocumentRequest(event.request)) return cached || caches.match('/index.html');
       return cached || Response.error();
     }
