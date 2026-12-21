@@ -17,7 +17,7 @@ export default function TripHomeActions({
     <div className="trip-home-actions" role="group" aria-label="여행 바로가기">
       <button
         type="button"
-        onClick={onCreateNewTrip}
+        onClick={() => onCreateNewTrip()}
         className="trip-home-action trip-home-action--primary"
         aria-label="새 여행 계획하기"
       >

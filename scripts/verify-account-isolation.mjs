@@ -215,6 +215,8 @@ async function guestBackup({ page, records }) {
   await dates.nth(1).fill('2027-05-02');
   await button(page, '여행 만들기').tap();
   await button(page, '새 여행 만들기 창 닫기').waitFor({ state: 'detached' });
+  assert.equal(await button(page, '나중에').count(), 0, 'normal trip creation must not restart dismissed onboarding');
+  await button(page, '일정 보기').waitFor();
   await page.reload();
   await text(page, guestName).waitFor();
   await login(page);
