@@ -6773,8 +6773,8 @@ function TravelWorkspace({ session, recovery, onRecovered, deletionNotice, onDel
                   <a className="mobile-more-item" href="/support.html">
                     <span className="mobile-more-item-icon is-slate"><Link2 size={17} /></span>
                     <span className="mobile-more-item-copy">
-                      <strong>지원 및 약관</strong>
-                      <small>서비스 도움말과 이용 안내를 확인합니다.</small>
+                      <strong>비공개 문의 및 약관</strong>
+                      <small>문의하고 확인 코드로 답변을 조회합니다.</small>
                     </span>
                     <ChevronRight size={16} aria-hidden="true" />
                   </a>

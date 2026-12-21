@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "team:preview": "node scripts/team-preview.mjs",
+    "test:support:db": "node scripts/test-private-support.mjs",
+    "test:support:ui": "node scripts/verify-private-support.mjs",
     "test:team": "node scripts/test-team.mjs",
     "test:team:ui": "node scripts/verify-team-sharing.mjs",
     "test:accounts": "npm run build && node scripts/verify-guest-upgrade.mjs && node scripts/verify-account-isolation.mjs",

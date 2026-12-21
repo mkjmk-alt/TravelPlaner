@@ -61,6 +61,9 @@ self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
   if (requestUrl.origin !== self.location.origin || event.request.method !== 'GET' || requestUrl.pathname.startsWith('/api/')) return;
 
+  // Support is online only. Keep its form and lookup page out of the offline shell.
+  if (['/support', '/support.html', '/support.js', '/support.css'].includes(requestUrl.pathname)) return;
+
   event.respondWith((async () => {
     try {
       const response = await fetch(event.request);
