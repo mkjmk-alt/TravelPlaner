@@ -53,6 +53,7 @@ test('secret code is issued once, only its digest reaches the database, and quot
     const req = calls.at(-1);
     assert.equal(req.url,env.VITE_SUPABASE_URL+'/rest/v1/rpc/tripplot_support');
     assert.equal(req.method,'POST');
+    assert.equal(req.redirect,'manual', 'Pages requires manual mode to reject redirects');
     assert.equal(req.headers.apikey,env.SUPABASE_SECRET_KEY);
     assert.equal(req.headers.authorization,undefined);
     assert.equal(req.payload.p_message,message.trim());
@@ -84,12 +85,13 @@ test('only returns public ticket fields, preserves legacy API support and confir
 
 test('fails closed on unavailable storage and never returns upstream errors',async t=>{
   const unavailable = [
+    () => Response.redirect('https://other.test', 307),
     () => Response.json({error:'do not forward'},{status:403}),
     () => Response.json({status:'ok',reply:'do not forward'}),
     () => {throw Error('do not forward');}
   ];
   t.mock.method(globalThis,'fetch',()=>unavailable.shift()());
-  for (const params of [{},env,env,env]) {
+  for (const params of [{},env,env,env,env]) {
     const res = await send(read,{},params);
     assert.equal(res.status,503);
     assert.doesNotMatch(await res.text(),/do not forward/);

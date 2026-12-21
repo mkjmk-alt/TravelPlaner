@@ -83,7 +83,8 @@ export async function onRequest({ request, env }) {
     const code = create ? issueCode() : data.code;
     const digest = hex(await crypto.subtle.digest('SHA-256', encoder.encode(code)));
     const response = await fetch(new URL('/rest/v1/rpc/tripplot_support', env.VITE_SUPABASE_URL), {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      // Workers supports manual redirects. Reject all non-2xx below without forwarding secrets.
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
       headers: {
         apikey: secret, 'content-type': 'application/json',
         ...(secret.startsWith('sb_secret_') ? {} : { authorization: `Bearer ${secret}` })
