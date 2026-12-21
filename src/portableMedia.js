@@ -108,6 +108,14 @@ export function removeLocalMedia(record) {
   return transaction('readwrite', store => store.delete([record.account, record.trip, record.kind, record.owner, record.id]));
 }
 
+// Only after confirmed account deletion. All compound keys begin with account,
+// so one range removes its private files without loading photos into memory.
+export async function removeAccountMedia(account) {
+  if (typeof account !== 'string' || !account.trim() || account === 'guest') throw new TypeError('An account ID is required.');
+  const range = IDBKeyRange.bound([account], [account + '\0'], false, true);
+  await transaction('readwrite', store => store.delete(range));
+}
+
 export async function saveLocalPhoto(account, trip, owner, url) {
   checkPhoto(url);
   const record = { account: account || 'guest', trip, kind: 'photo', owner, id: 'photo', url };

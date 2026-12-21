@@ -4,6 +4,10 @@ const DATABASE_NAME = 'tripplot-sync-queue';
 const DATABASE_VERSION = 1;
 const STORE_NAME = 'operations';
 
+function requireAccount(userID) {
+  if (typeof userID !== 'string' || !userID.trim() || userID === 'guest') throw new TypeError('An account ID is required.');
+}
+
 export class IndexedDBQueueStore {
   constructor({ indexedDB = globalThis.indexedDB, databaseName = DATABASE_NAME } = {}) {
     if (!indexedDB) throw new Error('This browser does not provide IndexedDB for offline sync.');
@@ -33,6 +37,7 @@ export class IndexedDBQueueStore {
   }
 
   async put(operation) {
+    requireAccount(operation.userID);
     const database = await this.open();
     return new Promise((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, 'readwrite');
@@ -57,6 +62,7 @@ export class IndexedDBQueueStore {
   }
 
   async list(userID) {
+    requireAccount(userID);
     const database = await this.open();
     return new Promise((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, 'readonly');
@@ -69,16 +75,31 @@ export class IndexedDBQueueStore {
     });
   }
 
-  async remove(operationID, userID = null) {
+  async removeAccount(userID) {
+    requireAccount(userID);
     const database = await this.open();
     return new Promise((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, 'readwrite');
       const store = transaction.objectStore(STORE_NAME);
-      const request = store.index('operationID').getAll(operationID);
-      request.onsuccess = () => (request.result || [])
-        .filter(row => !userID || row.userID === userID)
-        .forEach(row => store.delete(row.queueKey));
-      request.onerror = () => reject(request.error || new Error('Could not find the completed sync operation.'));
+      const request = store.index('userID').openKeyCursor(userID);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        store.delete(cursor.primaryKey);
+        cursor.continue();
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error || new Error('Could not remove the account sync queue.'));
+    });
+  }
+
+  async remove(operationID, userID) {
+    requireAccount(userID);
+    const database = await this.open();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, 'readwrite');
+      const store = transaction.objectStore(STORE_NAME);
+      store.delete(`${userID}:${operationID}`);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error || new Error('Could not remove the completed sync operation.'));
     });

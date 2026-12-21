@@ -35,7 +35,7 @@ export default function SyncMigrationDialog({
           <div style={{ flex: 1 }}>
             <h2 id="sync-migration-title" style={{ margin: '1px 0 6px', color: '#111827', fontSize: 20 }}>기기 간 데이터 동기화</h2>
             <p style={{ margin: 0, color: '#64748b', fontSize: 13, lineHeight: 1.55 }}>
-              기존 기기 데이터와 계정 동기화 자료를 확인했습니다. 선택하기 전까지 어느 쪽도 덮어쓰지 않습니다.
+              본인이 만든 자료만 가져오세요. 비로그인 원본은 이 기기에 남으며 로그아웃 후에도 누구나 볼 수 있습니다.
             </p>
           </div>
           <button type="button" aria-label="나중에 하기" onClick={onLater} disabled={busy} style={{ border: 0, background: 'transparent', color: '#64748b', cursor: 'pointer', padding: 4 }}>

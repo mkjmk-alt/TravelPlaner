@@ -56,12 +56,13 @@ export async function startDatabase() {
     await run('pg_ctl', '-D', cluster, '-l', dir + '/pg.log', '-w', 'start');
     running = true;
     await sql(
-      'create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key); ' +
+      'create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); ' +
         "create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('app.actor_id',true),'')::uuid$$; " +
         'insert into auth.users values ' +
         actors.map((id) => "('" + id + "')").join(','),
     );
     await psql('-f', 'supabase/migrations/202612140001_team_trips.sql');
+    await psql('-f', 'supabase/migrations/202612210001_preserve_team_private_records.sql');
     const quote = (x) => "'" + x.replaceAll("'", "''") + "'";
     const call = async (actor, action, input = {}) => {
       if (!actors.includes(actor)) throw Error('Unknown local account');

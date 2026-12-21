@@ -1,6 +1,7 @@
 import { canonicalSyncJson, convertLegacyUserStateRows } from './legacyUserStateImporter.js';
 
 const RECORD_COLUMNS = 'user_id,record_type,record_id,payload,revision,updated_at,deleted_at';
+const accountChanged = () => new Error('동기화 계정이 변경되었습니다. 다시 로그인해주세요.');
 
 const normalizeRecord = (record) => {
   if (!record) return null;
@@ -65,6 +66,7 @@ export function createSyncV2Repository({
       .range(offset, offset + pageSize - 1);
     if (error) throw error;
     const rows = Array.isArray(data) ? data : [];
+    if (rows.some(row => row?.user_id !== userID)) throw accountChanged();
     return {
       records: rows.map(normalizeRecord),
       nextCursor: rows.length === pageSize ? String(offset + rows.length) : null
@@ -85,7 +87,12 @@ export function createSyncV2Repository({
   const applyOperation = async (operation) => {
     assertOperation(operation);
     await queueStore.put(JSON.parse(JSON.stringify(operation)));
-    const { data, error } = await supabase.rpc('apply_user_sync_operation', {
+    // The RPC derives its owner from the bearer token. Pin that token for this
+    // request even if another tab changes the SDK session during dispatch.
+    const auth = supabase.auth;
+    const session = auth && (await auth.getSession()).data?.session;
+    if (auth && (!session?.access_token || session.user?.id !== operation.userID)) throw accountChanged();
+    const request = supabase.rpc('apply_user_sync_operation', {
       p_record_type: operation.type,
       p_record_id: String(operation.recordID),
       p_expected_revision: Number(operation.expectedRevision),
@@ -93,10 +100,13 @@ export function createSyncV2Repository({
       p_payload: operation.deletedAt ? null : operation.payload,
       p_deleted_at: operation.deletedAt || null
     });
+    if (session) request.setHeader('Authorization', 'Bearer ' + session.access_token);
+    const { data, error } = await request;
     if (error) throw error;
     if (!data || !['applied', 'replayed', 'conflict'].includes(data.status)) {
       throw new Error('The sync server returned an invalid operation result.');
     }
+    if (data.record && data.record.user_id !== operation.userID) throw accountChanged();
     const result = { status: data.status, record: normalizeRecord(data.record) };
     // Conflict entries remain durable so neither the attempted local edit nor its ID is lost.
     if (data.status === 'applied' || data.status === 'replayed') {
@@ -280,6 +290,7 @@ export function createSyncV2Repository({
     importLegacyRows,
     applyReviewedDeviceChoices,
     listPendingOperations,
+    removeAccountQueue: userID => queueStore.removeAccount(userID),
     discardPendingOperations,
     resumePendingOperations
   };

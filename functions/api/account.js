@@ -62,6 +62,15 @@ export async function onRequestDelete({ request, env }) {
   const user = await userResponse.json();
   if (!user?.id) return jsonResponse({ error: { message: "계정 정보를 확인하지 못했습니다." } }, 401);
 
+  // An old database would cascade-delete other members’ private records.
+  // Verify preservation before making even the first destructive request.
+  const ready = await fetch(new URL('/rest/v1/rpc/tripplot_private_recovery_ready', supabaseUrl), {
+    method: 'POST', headers: getServiceHeaders(adminKey), body: '{}', signal: AbortSignal.timeout(5000)
+  }).then(response => response.ok && response.json()).catch(() => false);
+  if (ready !== true) {
+    return jsonResponse({ error: { message: "동행자 기록 보호 기능을 확인할 수 없어 계정 삭제를 중단했습니다. 잠시 후 다시 시도해 주세요." } }, 503);
+  }
+
   try {
     await deleteRestRows(supabaseUrl, "shared_trips", "owner_id", user.id, adminKey);
     await deleteRestRows(supabaseUrl, "user_state", "user_id", user.id, adminKey);

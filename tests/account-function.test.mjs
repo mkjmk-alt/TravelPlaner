@@ -53,6 +53,7 @@ test('deletes only rows owned by the authenticated user before deleting auth', a
     calls.push({ url, options });
 
     if (url.pathname === '/auth/v1/user') return jsonResponse({ id: 'user-123' });
+    if (url.pathname === '/rest/v1/rpc/tripplot_private_recovery_ready') return jsonResponse(true);
     if (url.pathname === '/rest/v1/shared_trips') return new Response(null, { status: 204 });
     if (url.pathname === '/rest/v1/user_state') return new Response(null, { status: 204 });
     if (url.pathname === '/auth/v1/admin/users/user-123') return jsonResponse({});
@@ -63,16 +64,18 @@ test('deletes only rows owned by the authenticated user before deleting auth', a
     const response = await onRequestDelete({ request: makeRequest(), env });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { deleted: true });
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
+    assert.equal(calls[1].url.pathname, '/rest/v1/rpc/tripplot_private_recovery_ready');
+    assert.equal(calls[1].options.method, 'POST');
 
     assert.equal(calls[0].url.pathname, '/auth/v1/user');
     assert.equal(calls[0].options.headers.authorization, 'Bearer valid-token');
-    assert.equal(calls[1].url.searchParams.get('owner_id'), 'eq.user-123');
-    assert.equal(calls[1].options.method, 'DELETE');
-    assert.equal(calls[2].url.searchParams.get('user_id'), 'eq.user-123');
-    assert.equal(calls[3].url.pathname, '/auth/v1/admin/users/user-123');
-    assert.equal(calls[3].options.headers.apikey, 'sb_secret_test-key');
-    assert.equal(calls[3].options.headers.authorization, undefined);
+    assert.equal(calls[2].url.searchParams.get('owner_id'), 'eq.user-123');
+    assert.equal(calls[2].options.method, 'DELETE');
+    assert.equal(calls[3].url.searchParams.get('user_id'), 'eq.user-123');
+    assert.equal(calls[4].url.pathname, '/auth/v1/admin/users/user-123');
+    assert.equal(calls[4].options.headers.apikey, 'sb_secret_test-key');
+    assert.equal(calls[4].options.headers.authorization, undefined);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -87,6 +90,7 @@ test('does not delete the auth account after a database deletion failure', async
     const url = new URL(String(input));
     calls.push(url.pathname);
     if (url.pathname === '/auth/v1/user') return jsonResponse({ id: 'user-123' });
+    if (url.pathname === '/rest/v1/rpc/tripplot_private_recovery_ready') return jsonResponse(true);
     if (url.pathname === '/rest/v1/shared_trips') return jsonResponse({ message: 'database error' }, 500);
     return jsonResponse({});
   };
@@ -112,6 +116,7 @@ test('keeps legacy service_role bearer compatibility', async () => {
   globalThis.fetch = async (input, options = {}) => {
     const url = new URL(String(input));
     if (url.pathname === '/auth/v1/user') return jsonResponse({ id: 'user-123' });
+    if (url.pathname === '/rest/v1/rpc/tripplot_private_recovery_ready') return jsonResponse(true);
     if (url.pathname.startsWith('/rest/v1/')) return new Response(null, { status: 204 });
     adminCalls.push(options.headers);
     return jsonResponse({});
@@ -128,6 +133,24 @@ test('keeps legacy service_role bearer compatibility', async () => {
     });
     assert.equal(response.status, 200);
     assert.equal(adminCalls[0].authorization, 'Bearer legacy-service-role-jwt');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('deletion is deferred before any DELETE when the preservation trigger is unavailable', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const reply of [jsonResponse(false), jsonResponse({}, 404), jsonResponse(null), jsonResponse('true')]) {
+      const methods = [];
+      globalThis.fetch = async (url, options) => {
+        methods.push(options.method ?? 'GET');
+        return url.pathname === '/auth/v1/user' ? jsonResponse({ id: 'user-123' }) : reply;
+      };
+      const result = await onRequestDelete({ request: makeRequest(), env });
+      assert.equal(result.status, 503);
+      assert.deepEqual(methods, ['GET', 'POST']);
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

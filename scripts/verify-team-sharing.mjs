@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { chromium, webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const preview = fork(new URL('./team-preview.mjs', import.meta.url), [], {
   // Limit the short-lived Vite build during repeated local browser tests.
@@ -55,13 +57,13 @@ try {
   ]);
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await chromium.launch({
+  browser = process.env.TRIPPLOT_TEST_BROWSER === 'webkit' ? await webkit.launch() : await chromium.launch({
     headless: true, executablePath: process.env.CHROMIUM_PATH || (existsSync(chrome) ? chrome : undefined)
   });
   const owner = await openAccount(origin, 1);
   const editor = await openAccount(origin, 2);
   owner.on('dialog', dialog => {
-    if (dialog.type() === 'confirm' && dialog.message().includes('참여자 권한을 변경할까요')) {
+    if (dialog.type() === 'confirm' && (dialog.message().includes('참여자 권한을 변경할까요') || dialog.message().includes('공동 여행을 삭제할까요?'))) {
       return dialog.accept();
     }
     errors.push('Unexpected dialog: ' + dialog.type());
@@ -193,6 +195,28 @@ try {
   assert.equal(writes.at(-1), writes.at(-2));
   assert.deepEqual(errors, []);
   console.log('PASS permission recovery requires approval and reuses the original write');
+
+  await click(editor, '내 지출');
+  await click(editor, '내 지출 추가');
+  await label(editor, '내용').fill('개인 입장료');
+  await label(editor, '금액').fill('17000');
+  await save(editor);
+  await visible(editor, '개인 입장료');
+  await click(owner, '공동 여행 삭제');
+  await button(owner, '공동 여행 만들기').waitFor();
+  await refresh(editor);
+  await editor.getByText(/목록에서 ‘내 기록’/).waitFor();
+  await click(editor, '목록');
+  await editor.getByRole('button', { name: /내 기록 · 국내 공동 여행/ }).click();
+  await editor.getByText(/보관된 개인 기록은/).waitFor();
+  await click(editor, '내 메모');
+  await visible(editor, '동행자 전용');
+  await click(editor, '내 지출');
+  await visible(editor, '개인 입장료');
+  await visible(editor, '17000 KRW');
+  assert.equal(await owner.getByText(/내 기록 · 국내 공동 여행/).count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS team deletion keeps the other member’s note and expense accessible only to that author');
 } finally {
   await browser?.close();
   if (preview.exitCode === null) preview.kill('SIGTERM');

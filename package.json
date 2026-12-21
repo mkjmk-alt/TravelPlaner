@@ -8,6 +8,7 @@
     "team:preview": "node scripts/team-preview.mjs",
     "test:team": "node scripts/test-team.mjs",
     "test:team:ui": "node scripts/verify-team-sharing.mjs",
+    "test:accounts": "npm run build && node scripts/verify-guest-upgrade.mjs && node scripts/verify-account-isolation.mjs",
     "test:sharing": "npm run build && node scripts/verify-trip-sharing.mjs",
     "build": "vite build",
     "lint": "eslint .",

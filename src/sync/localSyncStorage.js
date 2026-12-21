@@ -3,8 +3,8 @@ import { getTravelDetails } from '../travelMemory.js';
 import { getGooglePlaceID } from '../placeBusinessDetails.js';
 import { convertLegacyUserStateRows, hashLegacySnapshot, previouslyUnrecognizedGoogleID } from './legacyUserStateImporter.js';
 
-export const LOCAL_SYNC_TRIPS_KEY = 'travelplaner_sync_v2_local_trips';
-export const LOCAL_SYNC_SAVED_PLACES_KEY = 'travelplaner_sync_v2_local_saved_places';
+export const LOCAL_SYNC_TRIPS_KEY = 'tripplot.guest.trips';
+export const LOCAL_SYNC_SAVED_PLACES_KEY = 'tripplot.guest.places';
 export const LEGACY_TRIPS_KEY = 'world_pro_trips_v1';
 export const LEGACY_SAVED_PLACES_KEY = 'world_pro_fav_v1';
 export const LOCAL_SYNC_BACKUP_PREFIX = 'travelplaner_sync_legacy_backup_v1_';

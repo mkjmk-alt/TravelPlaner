@@ -164,7 +164,7 @@ function Room({ id, actor, call, leave, updateList }) {
           updateList({ id }, true);
           setEditor(null);
           setBoard(null);
-          throw Error('접근 권한이 없거나 삭제된 여행입니다.');
+          throw Error('접근 권한이 없거나 삭제된 여행입니다. 여행이 삭제됐다면 목록에서 ‘내 기록’을 확인하세요.');
         }
         if (next.status === 'ok') {
           setBoard(next);
@@ -246,6 +246,9 @@ function Room({ id, actor, call, leave, updateList }) {
           <p role="status">
             {pending.length ? '기기 보관 중 ' + pending.length + '건' : '열린 동안 5초마다 변경 사항 확인'}
           </p>
+          {board.role === 'owner' && board.name.startsWith('내 기록 · ') && (
+            <p className="team-card">보관된 개인 기록은 ‘내 메모’와 ‘내 지출’에서 확인하세요.</p>
+          )}
           {board.undo && !pending.length && !editor && (
             <button
               disabled={busy}
@@ -455,7 +458,7 @@ function Room({ id, actor, call, leave, updateList }) {
               disabled={busy}
               className="team-danger"
               onClick={() => {
-                if (window.confirm('모든 참여자의 공동 여행과 개인 기록도 삭제됩니다. 계속할까요?'))
+                if (window.confirm('공동 일정과 내 기록은 삭제됩니다. 다른 참여자가 서버에 저장한 개인 메모와 지출은 각자의 ‘내 기록’ 여행에 보관됩니다. 미전송 수정은 옮겨지지 않습니다. 공동 여행을 삭제할까요?'))
                   void refresh('delete');
               }}
             >

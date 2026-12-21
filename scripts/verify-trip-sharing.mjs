@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import { publicSchedule } from '../src/sharedSchedule.js';
+import { storageKeys } from '../src/sync/accountStorage.js';
 import { LOCAL_SYNC_TRIPS_KEY as key } from '../src/sync/localSyncStorage.js';
 
 const require = createRequire(import.meta.url);
@@ -30,7 +31,7 @@ const sample = {
 };
 const link = { ...sample, sharedId: id, sharedManagementToken: 'local-only' };
 const button = (page, name) => page.getByRole('button', { name, exact: true });
-const rows = page => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+const rows = (page, tripsKey = key) => page.evaluate(k => JSON.parse(localStorage.getItem(k)), tripsKey);
 const errors = [];
 
 function sharedResponse(state, method, url, body) {
@@ -129,8 +130,8 @@ async function rename(page, to) {
   await save(page);
   await page.getByRole('heading', { name: to, exact: true }).waitFor();
 }
-async function waitForSent(page) {
-  await page.waitForFunction(k => !JSON.parse(localStorage.getItem(k))[0]?.sharedDraft, key);
+async function waitForSent(page, tripsKey = key) {
+  await page.waitForFunction(k => !JSON.parse(localStorage.getItem(k))[0]?.sharedDraft, tripsKey);
 }
 
 async function offlineRestart() {
@@ -718,15 +719,15 @@ async function signInWithDraft() {
   assert.doesNotMatch(JSON.stringify(records), /sharedDraft|sharedManagementToken|local-only/);
   assert.equal(records[0].payload.name, '내가 고친 제주도');
   assert.equal(records[0].payload.journalEntries[0].body, '비공개 일기');
-  assert.equal((await rows(page))[0].sharedManagementToken, 'local-only');
-  assert.equal((await rows(page))[0].sharedDraft.blocked, true);
+  assert.equal((await rows(page, storageKeys(actor).trips))[0].sharedManagementToken, 'local-only');
+  assert.equal((await rows(page, storageKeys(actor).trips))[0].sharedDraft.blocked, true);
   state.fault = null;
   const before = state.writes.length;
   await page.reload();
   await page.getByText(/로그인 전에 수정/).waitFor();
   assert.equal(state.writes.length, before);
   await button(page, '다시 시도').click();
-  await waitForSent(page);
+  await waitForSent(page, storageKeys(actor).trips);
   assert.equal(state.writes.length, before + 1);
   assert.equal(state.trip.name, '내가 고친 제주도');
   assert.doesNotMatch(JSON.stringify(state.writes), /비공개|sharedDraft|local-only/);

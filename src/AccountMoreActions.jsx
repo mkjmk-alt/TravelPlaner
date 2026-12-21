@@ -9,7 +9,7 @@ export default function AccountMoreActions({ session, onSignOut, onLogin, onDele
         <span className="mobile-more-item-icon"><Lock size={17} /></span>
         <span className="mobile-more-item-copy">
           <strong>{isSignedIn ? '로그아웃' : '로그인 / 회원가입'}</strong>
-          <small>{isSignedIn ? '현재 계정에서 로그아웃합니다.' : '여러 기기에서 여행을 이어갈 수 있어요.'}</small>
+          <small>{isSignedIn ? '로그아웃하면 비로그인 여행만 표시됩니다.' : '여러 기기에서 여행을 이어갈 수 있어요.'}</small>
         </span>
         <ChevronRight size={16} aria-hidden="true" />
       </button>

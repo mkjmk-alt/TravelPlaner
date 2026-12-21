@@ -7,13 +7,14 @@ import {
 import { withTripLock } from './sync/tripLock.js';
 import { MAX_BACKUP_BYTES, planTripRestore, readTripBackup } from './tripBackupImport';
 import {
-  copyLocalMedia, getPrivateCloudTrip, localReservationOwners, localTripMedia, persistBackupMedia, portableTrip, tripWithoutMedia
+  copyLocalMedia, getPrivateCloudTrip, removeAccountMedia, localReservationOwners, localTripMedia, persistBackupMedia, portableTrip, tripWithoutMedia
 } from './portableMedia';
 // Build Version: v1.2.2-build-trigger-fix
 import React, { lazy, Suspense, useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { Heart, Search, Calendar, MapPin, Navigation, Star, PlusCircle, Trash2, AlertCircle, Wallet, ChevronRight, ChevronUp, ChevronDown, Plane, Menu, X, Compass, Plus, Edit2, Share2, Users, Copy, Check, Clock, Upload, Clipboard, LocateFixed, Download, Bell, FileText, Mail, Lock, Eye, EyeOff, WifiOff, Link2, LockKeyhole, Route } from 'lucide-react';
-import { supabase } from './supabaseClient';
+import { authStorageKey, supabase } from './supabaseClient';
+import { allowLegacyGuestStorage, clearAccountStorage, guestImportSource, storageKeys, verifiedLegacyLinks } from './sync/accountStorage.js';
 import { getBottomNavigationItems, getMobileViewModeSheetMode } from './mobileSidebar';
 import { createNavigationHistoryState, getDefaultNavigationState, getMemoryPlaceNavigationSelection, getMobileRootPresentation, getNavigationStateFromHistory, getPlaceCoordinates, getTabSelection, getTripSubviewNavigationSelection, normalizeNavigationState, shouldShowMobileContextBar, shouldShowMobileMoreTripShortcuts, shouldShowSearchBar } from './appNavigation';
 import { getClosestMobileSheetMode, getMobileSheetPosition, getMobileSheetSnapPoints } from './mobileSheet';
@@ -47,7 +48,7 @@ import { ITINERARY_ICON_OPTIONS, getItineraryItemCategory, withItineraryIcon } f
 import { createSyncV2Repository } from './sync/syncV2Repository.js';
 import { IndexedDBQueueStore } from './sync/indexedDBQueueStore.js';
 import {
-  LOCAL_SYNC_BACKUP_PREFIX, LOCAL_SYNC_SAVED_PLACES_KEY, LOCAL_SYNC_TRIPS_KEY, LEGACY_SAVED_PLACES_KEY,
+  LOCAL_SYNC_BACKUP_PREFIX, LEGACY_SAVED_PLACES_KEY,
   LEGACY_TRIPS_KEY, SYNC_MIGRATION_COMPLETED_PREFIX, SYNC_CHECKPOINT_PREFIX, comparableSyncPayload,
   createSyncCheckpoint, excludeSyncRows, getDefaultChecklist, planStartupSync, prepareLegacyMigrationSources, withSyncDisplayDefaults
 } from './sync/localSyncStorage.js';
@@ -143,7 +144,6 @@ const openNativeAuthSession = (url) => {
 };
 
 const ONBOARDING_STORAGE_KEY = 'travelplaner_onboarding_seen_v1';
-const NAVIGATION_STORAGE_KEY = 'travelplaner_navigation_state_v1';
 const SYNC_CONFLICT_DISMISSED_STORAGE_PREFIX = 'travelplaner_sync_conflict_dismissed_v1';
 const ACCOUNT_DELETE_PENDING_STORAGE_KEY = 'travelplaner_account_delete_pending_v1';
 
@@ -478,7 +478,6 @@ const countryToCurrency = {
   "대만": "TWD"
 };
 
-const CURRENCY_FAVORITES_STORAGE_KEY = 'world_pro_currency_favorites_v1';
 const SUPPORTED_CURRENCY_CODES = Array.from(new Set(Object.values(countryToCurrency)));
 const COUNTRY_OPTIONS = [
   '대한민국',
@@ -532,14 +531,18 @@ const getSafeExternalUrl = (value) => {
 const copySyncValue = (value) => JSON.parse(JSON.stringify(value));
 
 // Never treat a corrupt snapshot as an empty list during a save.
-const readDeviceTrips = (fallback = []) => {
-  const raw = localStorage.getItem(LOCAL_SYNC_TRIPS_KEY) ?? localStorage.getItem(LEGACY_TRIPS_KEY);
+const loadScopedTrips = (key, fallback = []) => {
+  const raw = localStorage.getItem(key);
   const saved = raw === null ? fallback : JSON.parse(raw);
   if (!Array.isArray(saved)) throw new Error('기기에 저장된 여행 목록을 확인해 주세요.');
   return saved.filter(trip => !trip.localOnly).map(withSyncDisplayDefaults);
 };
 
 async function teamRequest(action, input) {
+  if (action === 'delete') {
+    const { data, error } = await supabase.rpc('tripplot_private_recovery_ready', {});
+    if (error || data !== true) throw new Error('동행자 기록 보호 기능을 확인할 수 없어 삭제를 중단했습니다.');
+  }
   const { data, error } = await supabase.rpc('tripplot_team', { p_action: action, p_input: input });
   if (error?.code === 'PGRST202') {
     throw Object.assign(new Error('공동 여행을 준비 중입니다. 기존 공유 링크는 계속 사용할 수 있습니다.'), { code: error.code });
@@ -1149,13 +1152,57 @@ function TripChecklistItem({ item, readOnly, onToggle }) {
   );
 }
 
+// Never render a device snapshot before the auth client resolves. A new owner
+// gets a fresh component tree, including dialogs, editor drafts and undo state.
 function App() {
+  const [session, setSession] = useState(undefined);
+  const [recovery, setRecovery] = useState(null);
+  const [deletionNotice, setDeletionNotice] = useState(null);
+  useEffect(() => {
+    let active = true;
+    let generation = 0;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+      if (!active) return;
+      generation++;
+      if (event === 'PASSWORD_RECOVERY') setRecovery(next?.user?.id);
+      if (event === 'SIGNED_OUT') setRecovery(null);
+      setSession(next);
+    });
+    // Also recheck a suspended tab when it returns from the back-forward
+    // cache, or when storage changes in a browser without BroadcastChannel.
+    const refresh = () => {
+      const current = ++generation;
+      void supabase.auth.getSession().then(({ data }) => {
+        if (active && current === generation) setSession(data.session);
+      }).catch(() => { if (active && current === generation) setSession(null); });
+    };
+    const storageChanged = event => {
+      if (event.key === authStorageKey || event.key === null) refresh();
+    };
+    window.addEventListener('storage', storageChanged);
+    window.addEventListener('pageshow', refresh);
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+      window.removeEventListener('storage', storageChanged);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, []);
+
+  if (session === undefined) return <main role="status">저장된 여행을 확인하고 있습니다.</main>;
+  return <TravelWorkspace key={session?.user?.id ?? 'guest'} session={session}
+    recovery={Boolean(session && recovery === session.user.id)} onRecovered={setRecovery}
+    deletionNotice={deletionNotice} onDeletionNotice={setDeletionNotice} onSession={setSession} />;
+}
+
+function TravelWorkspace({ session, recovery, onRecovered, deletionNotice, onDeletionNotice, onSession }) {
+  const actorID = session?.user?.id ?? null;
+  const { trips: tripsKey, places: placesKey, navigation: navigationKey, currencies: currenciesKey } = storageKeys(actorID);
+  const readDeviceTrips = useCallback(fallback => loadScopedTrips(tripsKey, fallback), [tripsKey]);
   const parseDay = (day) => parseInt(String(day).replace(/[^0-9]/g, '')) || 0;
 
   // --- GLOBAL UI & AUTH STATE ---
-  const [session, setSession] = useState(null);
-  const restoreOwnerRef = useRef(null);
-  useEffect(() => { restoreOwnerRef.current = session?.user?.id ?? null; }, [session?.user?.id]);
+  const restoreOwnerRef = useRef(actorID);
   const syncRepositoryRef = useRef(null);
   const syncRecordsRef = useRef(new Map());
   const syncReadyUserRef = useRef('');
@@ -1163,7 +1210,13 @@ function App() {
   const syncCheckpointWriteRef = useRef(0);
   const syncWorkRef = useRef({ queue: Promise.resolve(), active: 0, version: 0, blocked: false, generation: { trip: 0, savedPlace: 0 }, dirty: { trip: false, savedPlace: false } });
   const [syncInitAttempt, setSyncInitAttempt] = useState(0);
-  const [authResolved, setAuthResolved] = useState(false);
+  React.useLayoutEffect(() => {
+    restoreOwnerRef.current = actorID;
+    return () => {
+      restoreOwnerRef.current = undefined;
+      syncReadyUserRef.current = '';
+    };
+  }, [actorID]);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authMode, setAuthMode] = useState('login');
   const [authEmail, setAuthEmail] = useState('');
@@ -1317,7 +1370,7 @@ function App() {
   };
   const [initialNavigationState] = useState(() => {
     const defaultState = getDefaultNavigationState();
-    return isNativeShell() ? readStoredJson(NAVIGATION_STORAGE_KEY, defaultState) : defaultState;
+    return isNativeShell() ? readStoredJson(navigationKey, defaultState) : defaultState;
   });
   const [viewMode, setViewMode] = useState(() => initialNavigationState?.viewMode || 'trips');
   const [mobileRootTab, setMobileRootTab] = useState(() => initialNavigationState?.rootTab || 'trips');
@@ -1596,27 +1649,28 @@ function App() {
 
   // --- DATA STATE ---
   const [favorites, setFavorites] = useState(() => {
-    const savedFavorites = readStoredJson(LOCAL_SYNC_SAVED_PLACES_KEY, readStoredJson(LEGACY_SAVED_PLACES_KEY, []));
+    const savedFavorites = readStoredJson(placesKey, []);
     return Array.isArray(savedFavorites) ? savedFavorites : [];
   });
 
   const [favoriteCurrencies, setFavoriteCurrencies] = useState(() => {
-    const savedCurrencies = readStoredJson(CURRENCY_FAVORITES_STORAGE_KEY, null);
+    const savedCurrencies = readStoredJson(currenciesKey, null);
     if (!Array.isArray(savedCurrencies)) return ['USD'];
     return Array.from(new Set(savedCurrencies.filter(code => SUPPORTED_CURRENCY_CODES.includes(code))));
   });
 
   const [trips, setTrips] = useState(() => {
-    const savedTrips = readStoredJson(LOCAL_SYNC_TRIPS_KEY, readStoredJson(LEGACY_TRIPS_KEY, null));
+    const savedTrips = readStoredJson(tripsKey, null);
     if (Array.isArray(savedTrips)) {
       // Remove local-only test trips when the app starts. Real trips are kept intact.
       const cleanedTrips = savedTrips.filter(trip => !trip.localOnly);
       if (cleanedTrips.length !== savedTrips.length) {
-        writeStoredJson(LOCAL_SYNC_TRIPS_KEY, cleanedTrips);
+        writeStoredJson(tripsKey, cleanedTrips);
       }
       return cleanedTrips.map(withSyncDisplayDefaults);
     }
     
+    if (actorID || !allowLegacyGuestStorage(localStorage)) return [];
     const oldItinerary = readStoredJson("world_pro_v16", []);
     const oldBudget = readStoredJson("world_pro_budget_v1", { limitKRW: 1000000, travelCurrency: "USD" });
     const oldExpenses = readStoredJson("world_pro_expenses_v1", []);
@@ -1636,7 +1690,7 @@ function App() {
         createdAt: Date.now(),
         updatedAt: Date.now()
       };
-      writeStoredJson(LOCAL_SYNC_TRIPS_KEY, [migratedTrip]);
+      writeStoredJson(tripsKey, [migratedTrip]);
       return [migratedTrip];
     }
     return [];
@@ -1680,7 +1734,7 @@ function App() {
   );
 
   const clearAccountDeletionIntent = () => {
-    localStorage.removeItem(ACCOUNT_DELETE_PENDING_STORAGE_KEY);
+    sessionStorage.removeItem(ACCOUNT_DELETE_PENDING_STORAGE_KEY);
     const currentUrl = new URL(window.location.href);
     currentUrl.searchParams.delete('account');
     window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
@@ -1703,13 +1757,13 @@ function App() {
 
   const closeAuthModal = () => {
     if (authSubmitting) return;
-    if (readStoredJson(ACCOUNT_DELETE_PENDING_STORAGE_KEY, false)) clearAccountDeletionIntent();
+    if (sessionStorage.getItem(ACCOUNT_DELETE_PENDING_STORAGE_KEY)) clearAccountDeletionIntent();
     setShowAuthModal(false);
     resetAuthForm();
   };
 
   const requestAccountDeletion = () => {
-    writeStoredJson(ACCOUNT_DELETE_PENDING_STORAGE_KEY, true);
+    if (!session) sessionStorage.setItem(ACCOUNT_DELETE_PENDING_STORAGE_KEY, 'true');
     setAccountDeleteConfirmation('');
     setAccountDeleteError('');
     if (session) {
@@ -1727,6 +1781,22 @@ function App() {
     setAccountDeleteError('');
   };
 
+  const stillSignedIn = () => readStoredJson(authStorageKey, null)?.user?.id === actorID;
+  const signOut = async () => {
+    if (!actorID || !stillSignedIn()) return;
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw error;
+    } catch {
+      // A failed remote revocation must not leave an active local session.
+      // Only clear this session, never a different account in a newer tab.
+      const current = readStoredJson(authStorageKey, null);
+      if (current && current.user?.id !== actorID) return;
+      localStorage.removeItem(authStorageKey);
+      onSession(null);
+    }
+  };
+
   const handleDeleteAccount = async (event) => {
     event.preventDefault();
     if (accountDeleteConfirmation !== '삭제' || isDeletingAccount) return;
@@ -1735,7 +1805,7 @@ function App() {
     setAccountDeleteError('');
     try {
       const { data: { session: currentSession } } = await supabase.auth.getSession();
-      if (!currentSession?.access_token) throw new Error('로그인 세션이 만료되었습니다. 다시 로그인해주세요.');
+      if (!currentSession?.access_token || currentSession.user?.id !== actorID) throw new Error('로그인 세션이 만료되었습니다. 다시 로그인해주세요.');
 
       const response = await fetch('/api/account', {
         method: 'DELETE',
@@ -1750,17 +1820,22 @@ function App() {
         throw new Error(payload?.error?.message || '계정을 삭제하지 못했습니다.');
       }
 
-      clearAccountDeletionIntent();
+      if (stillSignedIn()) clearAccountDeletionIntent();
       setShowAccountDeleteModal(false);
       setAccountDeleteConfirmation('');
-      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
-      setSession(null);
-      setModalConfig({
-        type: 'success',
-        title: '계정 삭제 완료',
-        message: '계정과 클라우드 동기화 데이터를 삭제했습니다. 이 기기의 로그인 없는 로컬 일정은 그대로 유지됩니다.'
-      });
-      setShowCustomModal(true);
+      restoreOwnerRef.current = undefined;
+      syncReadyUserRef.current = '';
+      const cleanup = await Promise.allSettled([
+        Promise.resolve().then(() => clearAccountStorage(localStorage, actorID)),
+        Promise.resolve().then(() => getSyncV2Repository().removeAccountQueue(actorID)),
+        removeAccountMedia(actorID)
+      ]);
+      if (!stillSignedIn()) return;
+      const incomplete = cleanup.some(result => result.status === 'rejected');
+      onDeletionNotice(incomplete
+        ? '계정은 삭제했지만 이 기기의 일부 파일을 지우지 못했습니다. 비로그인 여행을 백업한 뒤 사이트 데이터를 확인해 주세요.'
+        : '계정과 동기화 데이터를 삭제했습니다. 비로그인 상태에서 만든 원본 여행은 그대로 유지됩니다.');
+      await signOut();
     } catch (error) {
       setAccountDeleteError(error.message || '계정을 삭제하지 못했습니다. 잠시 후 다시 시도해주세요.');
     } finally {
@@ -1943,10 +2018,10 @@ function App() {
     if (JSON.stringify(normalizedState.tabSnapshots) !== JSON.stringify(tabSnapshots)) {
       setTabSnapshots(normalizedState.tabSnapshots);
     }
-    if (isNativeShell() && (currentKey !== normalizedKey || readStoredJson(NAVIGATION_STORAGE_KEY, null) === null)) {
-      writeStoredJson(NAVIGATION_STORAGE_KEY, normalizedState);
+    if (isNativeShell() && (currentKey !== normalizedKey || readStoredJson(navigationKey, null) === null)) {
+      writeStoredJson(navigationKey, normalizedState);
     }
-  }, [activeTripId, mobileRootTab, readOnlySharedTrip, tabSnapshots, trips, viewMode]);
+  }, [activeTripId, mobileRootTab, readOnlySharedTrip, tabSnapshots, trips, viewMode, navigationKey]);
 
   useEffect(() => {
     const currentState = {
@@ -1999,40 +2074,37 @@ function App() {
     const cleanedTrips = (trips || []).filter(trip => !trip.localOnly);
     if (cleanedTrips.length === (trips || []).length) return;
     setTrips(cleanedTrips);
-    writeStoredJson(LOCAL_SYNC_TRIPS_KEY, cleanedTrips);
-  }, [trips]);
-  
-  // Auth listener
+    writeStoredJson(tripsKey, cleanedTrips);
+  }, [trips, tripsKey]);
+
   useEffect(() => {
-    supabase.auth.getSession()
-      .then(({ data: { session } }) => setSession(session))
-      .finally(() => setAuthResolved(true));
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      const actor = nextSession?.user?.id ?? null;
-      setSharePrompt(prompt => prompt?.actor === actor ? prompt : null);
-      setTeamSource(source => source?.actor === actor ? source : null);
-      setSession(nextSession);
-      setAuthResolved(true);
-      if (event === 'PASSWORD_RECOVERY') {
-        setAuthMode('new-password');
-        setAuthError('');
-        setAuthMessage('새 비밀번호를 입력해주세요.');
-        setShowAuthModal(true);
-      }
-    });
-    return () => subscription.unsubscribe();
-  }, []);
+    if (!recovery) return;
+    setAuthMode('new-password');
+    setAuthError('');
+    setAuthMessage('새 비밀번호를 입력해주세요.');
+    setShowAuthModal(true);
+    onRecovered(null);
+  }, [recovery, onRecovered]);
+
+  useEffect(() => {
+    if (!session && deletionNotice) {
+      setModalConfig({ type: 'success', title: '계정 삭제 완료', message: deletionNotice });
+      setShowCustomModal(true);
+      onDeletionNotice(null);
+    }
+  }, [session, deletionNotice, onDeletionNotice]);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('account') === 'delete') {
-      writeStoredJson(ACCOUNT_DELETE_PENDING_STORAGE_KEY, true);
+      sessionStorage.setItem(ACCOUNT_DELETE_PENDING_STORAGE_KEY, 'true');
     }
   }, []);
 
   useEffect(() => {
-    if (!authResolved || !readStoredJson(ACCOUNT_DELETE_PENDING_STORAGE_KEY, false)) return;
+    if (!sessionStorage.getItem(ACCOUNT_DELETE_PENDING_STORAGE_KEY)) return;
     if (session) {
-      // Open the destructive confirmation only after the requested account is authenticated.
+      // Consume this intent once in the tab that requested it.
+      clearAccountDeletionIntent();
       setShowAuthModal(false);
       setShowAccountDeleteModal(true);
     } else if (!showAuthModal) {
@@ -2040,7 +2112,7 @@ function App() {
     }
   // Re-run only when the resolved authentication or modal state changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authResolved, session, showAuthModal]);
+  }, [session, showAuthModal]);
 
   // Reset activeDay when trip changes
   useEffect(() => {
@@ -2082,15 +2154,17 @@ function App() {
     }
   }, []);
 
-  const hydrateSyncRecords = useCallback((userID, records) => {
+  const hydrateSyncRecords = useCallback((userID, records, restoredLinks = []) => {
+    if (restoreOwnerRef.current !== userID) return;
     const recordMap = new Map(records.map(record => [`${record.type}:${record.recordID}`, record]));
     syncRecordsRef.current = recordMap;
     const activeRecords = records.filter(record => !record.deletedAt && record.payload && typeof record.payload === 'object');
     const localTripsByID = new Map(
-      (readStoredJson(LOCAL_SYNC_TRIPS_KEY, []) || [])
+      (readStoredJson(tripsKey, []) || [])
         .filter(trip => trip?.id !== undefined && trip?.id !== null)
         .map(trip => [String(trip.id), trip])
     );
+    for (const trip of restoredLinks) localTripsByID.set(String(trip.id), trip);
     const nextTrips = activeRecords
       .filter(record => record.type === 'trip' && !record.payload.localOnly)
       .map(record => withSyncDisplayDefaults(
@@ -2117,12 +2191,12 @@ function App() {
 
     setTrips(nextTrips);
     setFavorites(nextFavorites);
-    const tripsSaved = writeStoredJson(LOCAL_SYNC_TRIPS_KEY, nextTrips);
-    const placesSaved = writeStoredJson(LOCAL_SYNC_SAVED_PLACES_KEY, nextFavorites);
+    const tripsSaved = writeStoredJson(tripsKey, nextTrips);
+    const placesSaved = writeStoredJson(placesKey, nextFavorites);
     syncReadyUserRef.current = userID;
     setSyncStatus(tripsSaved && placesSaved ? 'saved' : 'error');
     if (tripsSaved && placesSaved) void persistSyncCheckpoint(userID);
-  }, [persistSyncCheckpoint]);
+  }, [persistSyncCheckpoint, tripsKey, placesKey]);
 
   // Cloud Sync Initialization: read legacy rows only; v1 is never written by this client.
   useEffect(() => {
@@ -2159,18 +2233,22 @@ function App() {
         if (cancelled) return;
 
         const migrationMarker = readStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${userID}`, null);
-        const localTrips = readStoredJson(LOCAL_SYNC_TRIPS_KEY, readStoredJson(LEGACY_TRIPS_KEY, trips || []));
-        const localFavorites = readStoredJson(LOCAL_SYNC_SAVED_PLACES_KEY,
-          migrationMarker?.completed ? [] : readStoredJson(LEGACY_SAVED_PLACES_KEY, favorites || []));
+        const localTrips = readStoredJson(tripsKey, trips || []);
+        const localFavorites = readStoredJson(placesKey, favorites || []);
+        const restoredLinks = await verifiedLegacyLinks(localStorage, userID, initialRemoteRecords);
+        const guest = await guestImportSource(localStorage, migrationMarker?.guestFingerprint);
+        const guestRows = [
+          { key: LEGACY_TRIPS_KEY, value: guest.trips.map(getPrivateCloudTrip) },
+          { key: LEGACY_SAVED_PLACES_KEY, value: guest.places }
+        ];
         const cachedRows = [
           { key: LEGACY_TRIPS_KEY, value: (Array.isArray(localTrips) ? localTrips : []).filter(trip => !trip?.localOnly).map(getPrivateCloudTrip) },
           { key: LEGACY_SAVED_PLACES_KEY, value: Array.isArray(localFavorites) ? localFavorites : [] }
         ];
         const legacyCloudRows = (legacyData || []).filter(row => [LEGACY_TRIPS_KEY, LEGACY_SAVED_PLACES_KEY].includes(row.key));
-        const legacyDeviceSnapshotRows = [
-          { key: LEGACY_TRIPS_KEY, value: readStoredJson(LEGACY_TRIPS_KEY, []) },
-          { key: LEGACY_SAVED_PLACES_KEY, value: readStoredJson(LEGACY_SAVED_PLACES_KEY, []) }
-        ];
+        const legacyDeviceSnapshotRows = allowLegacyGuestStorage(localStorage)
+          ? [{ key: LEGACY_SAVED_PLACES_KEY, value: readStoredJson(LEGACY_SAVED_PLACES_KEY, []) }]
+          : [];
         const legacyFingerprint = await hashLegacySnapshot([...legacyCloudRows, ...legacyDeviceSnapshotRows]);
         const keyOf = item => `${item.type}:${item.recordID}`;
         const remoteByKey = new Map(initialRemoteRecords.map(record => [keyOf(record), record]));
@@ -2179,6 +2257,7 @@ function App() {
           userID, cloudRows: legacyCloudRows, deviceRows: legacyDeviceSnapshotRows, localRows: cachedRows,
           remoteRecords: initialRemoteRecords, fingerprint: legacyFingerprint, marker: migrationMarker, pendingKeys
         });
+        completionMarker.guestFingerprint = guest.fingerprint;
         const local = convertLegacyUserStateRows(userID, localRows, comparableSyncPayload);
         const duplicateKeys = new Set(local.duplicates.filter(item => !item.identical).map(keyOf));
         const startupCandidates = local.records.filter(item => !duplicateKeys.has(keyOf(item)) && !pendingKeys.has(keyOf(item)));
@@ -2202,7 +2281,7 @@ function App() {
         }
         if (cancelled) return;
         const remoteRecords = [...remoteByKey.values()];
-        const importRows = [...legacyRows, ...excludeSyncRows(userID, localRows, handledKeys)];
+        const importRows = [...legacyRows, ...excludeSyncRows(userID, localRows, handledKeys), ...guestRows];
         const preview = await repository.previewLegacyRows(userID, importRows, remoteRecords);
         pendingConflicts.forEach(({ operation, result }) => {
           const key = `${operation.type}:${operation.recordID}`;
@@ -2224,7 +2303,10 @@ function App() {
         }
 
         const countRows = (rows) => {
-          const values = new Map((rows || []).map(row => [row.key, Array.isArray(row.value) ? row.value : []]));
+          const values = new Map();
+          for (const row of rows) {
+            if (Array.isArray(row.value)) values.set(row.key, [...(values.get(row.key) || []), ...row.value]);
+          }
           return {
             trips: (values.get(LEGACY_TRIPS_KEY) || []).filter(item => !item?.localOnly).length,
             savedPlaces: (values.get(LEGACY_SAVED_PLACES_KEY) || []).length
@@ -2246,16 +2328,17 @@ function App() {
             recoveredCount,
             preview,
             remoteRecords,
-            localRows,
+            restoredLinks, guestTrips: guest.trips,
+            localRows: [...localRows, ...guestRows],
             legacyCloudRows,
-            localCounts: countRows(localRows),
+            localCounts: countRows([...localRows, ...guestRows]),
             legacyCloudCounts: countRows(legacyCloudRows),
             remoteCounts
           });
           setSyncStatus('local-only');
         } else {
           writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${userID}`, completionMarker);
-          hydrateSyncRecords(userID, remoteRecords);
+          hydrateSyncRecords(userID, remoteRecords, restoredLinks);
         }
       } catch (error) {
         if (cancelled) return;
@@ -2330,7 +2413,7 @@ function App() {
   // A draft and its local trip are written together. Never replace a draft
   // with a poll, even when the request started in a different tab.
   useEffect(() => {
-    if (!authResolved || holdRefresh || !isOnline || isLoadingDB || syncMigration) return;
+    if (holdRefresh || !isOnline || isLoadingDB || syncMigration) return;
     const links = JSON.parse(sharedWork);
     if (!links.length) return;
     let cancelled = false;
@@ -2355,9 +2438,9 @@ function App() {
             const next = finishExchange(current, sent, result, { actor, reservationOwners });
             if (!current || next === current) return;
             const updated = latest.map(trip => trip === current ? next : trip);
-            if (writeStoredJson(LOCAL_SYNC_TRIPS_KEY, updated)) setTrips(updated);
+            if (writeStoredJson(tripsKey, updated)) setTrips(updated);
             else setSyncStatus('error');
-          });
+          }, undefined, { tripsKey });
         }, 'tripplot.share.' + id)));
       } catch {
         if (!cancelled) setSyncStatus('error');
@@ -2368,20 +2451,20 @@ function App() {
     void refresh();
     const timer = window.setInterval(refresh, 15000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [authResolved, holdRefresh, sharedWork, isOnline, isLoadingDB, syncMigration, session?.user?.id]);
+  }, [tripsKey, readDeviceTrips, holdRefresh, sharedWork, isOnline, isLoadingDB, syncMigration, session?.user?.id]);
 
   // Only replace a passive guest list. Editors retain their original baseline
   // so a simultaneous edit can be detected at save time.
   useEffect(() => {
     if (session?.user?.id || activeTripId || editingTripId || showEditTripModal || promptTrip) return;
     const refreshList = event => {
-      if (event.key === LOCAL_SYNC_TRIPS_KEY && event.newValue !== null) {
+      if (event.key === tripsKey && event.newValue !== null) {
         try { setTrips(readDeviceTrips()); } catch { setSyncStatus('error'); }
       }
     };
     window.addEventListener('storage', refreshList);
     return () => window.removeEventListener('storage', refreshList);
-  }, [session?.user?.id, activeTripId, editingTripId, showEditTripModal, promptTrip]);
+  }, [session?.user?.id, activeTripId, editingTripId, showEditTripModal, promptTrip, tripsKey, readDeviceTrips]);
 
   // Exchange Rates
   useEffect(() => {
@@ -2633,8 +2716,8 @@ function App() {
   };
 
   const preserveLocalSyncSnapshot = (migration) => {
-    const tripSnapshot = localStorage.getItem(LOCAL_SYNC_TRIPS_KEY);
-    const placeSnapshot = localStorage.getItem(LOCAL_SYNC_SAVED_PLACES_KEY);
+    const tripSnapshot = localStorage.getItem(tripsKey);
+    const placeSnapshot = localStorage.getItem(placesKey);
     const conflicts = migration.preview?.conflicts || [];
     if (!tripSnapshot && !placeSnapshot && !conflicts.length) return true;
     return writeStoredJson(`${LOCAL_SYNC_BACKUP_PREFIX}${migration.userID}_${Date.now()}`, {
@@ -2657,10 +2740,14 @@ function App() {
         (syncMigration.preview?.conflicts || []).map(conflict => `${conflict.local.type}:${conflict.local.recordID}`)
       );
       const remoteRecords = await repository.listAllRecords(syncMigration.userID);
+      if (restoreOwnerRef.current !== syncMigration.userID) return;
       if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, syncMigration.completionMarker)) {
         throw new Error('이 기기에 이전 완료 상태를 저장하지 못했습니다. 저장 공간을 확인해주세요.');
       }
-      hydrateSyncRecords(syncMigration.userID, remoteRecords);
+      const importedIDs = new Set(result.imported.filter(record => record.type === 'trip').map(record => record.recordID));
+      hydrateSyncRecords(syncMigration.userID, remoteRecords, [
+        ...syncMigration.restoredLinks, ...syncMigration.guestTrips.filter(trip => importedIDs.has(String(trip.id)))
+      ]);
       setSyncMigration(null);
       const importedTrips = result.imported.filter(record => record.type === 'trip').length;
       const importedPlaces = result.imported.filter(record => record.type === 'savedPlace').length;
@@ -2714,10 +2801,14 @@ function App() {
         return;
       }
       const remoteRecords = await repository.listAllRecords(syncMigration.userID);
+      if (restoreOwnerRef.current !== syncMigration.userID) return;
       if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, syncMigration.completionMarker)) {
         throw new Error('이 기기에 이전 완료 상태를 저장하지 못했습니다. 저장 공간을 확인해주세요.');
       }
-      hydrateSyncRecords(syncMigration.userID, remoteRecords);
+      const importedIDs = new Set(result.imported.filter(record => record.type === 'trip').map(record => record.recordID));
+      hydrateSyncRecords(syncMigration.userID, remoteRecords, [
+        ...syncMigration.restoredLinks, ...syncMigration.guestTrips.filter(trip => importedIDs.has(String(trip.id)))
+      ]);
       setSyncMigration(null);
       const importedTrips = result.imported.filter(record => record.type === 'trip').length;
       const importedPlaces = result.imported.filter(record => record.type === 'savedPlace').length;
@@ -2739,10 +2830,11 @@ function App() {
       const repository = getSyncV2Repository();
       await repository.discardPendingOperations(syncMigration.userID);
       const remoteRecords = await repository.listAllRecords(syncMigration.userID);
+      if (restoreOwnerRef.current !== syncMigration.userID) return;
       if (!writeStoredJson(`${SYNC_MIGRATION_COMPLETED_PREFIX}${syncMigration.userID}`, syncMigration.completionMarker)) {
         throw new Error('이 기기에 이전 완료 상태를 저장하지 못했습니다. 저장 공간을 확인해주세요.');
       }
-      hydrateSyncRecords(syncMigration.userID, remoteRecords);
+      hydrateSyncRecords(syncMigration.userID, remoteRecords, syncMigration.restoredLinks);
       setSyncMigration(null);
     } catch (error) {
       console.error('Could not load account sync records:', error);
@@ -2843,13 +2935,14 @@ function App() {
   };
 
   const syncFavoritesToCloud = async (newFavs) => {
+    if (restoreOwnerRef.current !== actorID) return;
     const generation = markSyncMutation('savedPlace');
     setSyncStatus('saving');
     const safeFavs = (newFavs || []).map(favorite => (
       favorite?.id ? favorite : { ...favorite, id: makeEntityId() }
     ));
     setFavorites(safeFavs);
-    if (!writeStoredJson(LOCAL_SYNC_SAVED_PLACES_KEY, safeFavs)) {
+    if (!writeStoredJson(placesKey, safeFavs)) {
       setSyncStatus("error");
       return;
     }
@@ -2878,7 +2971,7 @@ function App() {
       (nextCurrencies || []).filter(code => SUPPORTED_CURRENCY_CODES.includes(code))
     ));
     setFavoriteCurrencies(safeCurrencies);
-    writeStoredJson(CURRENCY_FAVORITES_STORAGE_KEY, safeCurrencies);
+    writeStoredJson(currenciesKey, safeCurrencies);
   };
 
   const addFavoriteCurrency = (code) => {
@@ -2927,14 +3020,14 @@ function App() {
         }
         let undoMedia;
         if (copies.length) {
-          const snapshot = localStorage.getItem(LOCAL_SYNC_TRIPS_KEY);
+          const snapshot = localStorage.getItem(tripsKey);
           undoMedia = await copyLocalMedia(actor, copies);
-          if (restoreOwnerRef.current !== actor || localStorage.getItem(LOCAL_SYNC_TRIPS_KEY) !== snapshot) {
+          if (restoreOwnerRef.current !== actor || localStorage.getItem(tripsKey) !== snapshot) {
             await undoMedia();
             throw new Error('복사하는 동안 자료가 바뀌었습니다. 최신 여행에서 다시 시도해 주세요.');
           }
         }
-        if (!writeStoredJson(LOCAL_SYNC_TRIPS_KEY, merged.trips)) {
+        if (!writeStoredJson(tripsKey, merged.trips)) {
           await undoMedia?.();
           throw new Error('기기 저장 공간을 확인한 뒤 다시 시도해 주세요.');
         }
@@ -2948,7 +3041,7 @@ function App() {
           setShowCustomModal(true);
         }
         return merged.trips;
-      });
+      }, undefined, { tripsKey });
       if (!saved) {
         setSyncStatus('saved');
         return;
@@ -3624,7 +3717,7 @@ function App() {
         const receiptKey = 'tripplot_backup_import_' + (ownerID || 'guest') + '_' + digest;
         const restore = async () => {
           if (restoreOwnerRef.current !== ownerID) throw new Error('계정이 변경되었어요. 백업 파일을 다시 선택해주세요.');
-          const latestTrips = readStoredJson(LOCAL_SYNC_TRIPS_KEY, trips);
+          const latestTrips = readStoredJson(tripsKey, trips);
           const receiptID = readStoredJson(receiptKey, null);
           const clean = tripWithoutMedia(data);
           const comparable = trip => withSyncDisplayDefaults(tripWithoutMedia(trip));
@@ -3650,7 +3743,7 @@ function App() {
           let saved = false;
           try {
             if (restoreOwnerRef.current !== ownerID) throw new Error('계정이 변경되었어요.');
-            const current = readStoredJson(LOCAL_SYNC_TRIPS_KEY, trips);
+            const current = readStoredJson(tripsKey, trips);
             const fresh = decide(current);
             if (fresh.kind !== plan.kind || fresh.id !== plan.id || readStoredJson(receiptKey, null) !== receiptID ||
                 (existing && JSON.stringify(current.find(trip => trip.id === newId)) !== JSON.stringify(newTrip)) ||
@@ -3670,7 +3763,7 @@ function App() {
             }
             throw error;
           }
-          if (restoreOwnerRef.current !== ownerID || !readStoredJson(LOCAL_SYNC_TRIPS_KEY, trips).some(trip => trip.id === newId)) return;
+          if (restoreOwnerRef.current !== ownerID || !readStoredJson(tripsKey, trips).some(trip => trip.id === newId)) return;
           setActiveTripId(newId);
           notify('success', existing ? '이미 보관한 여행' : '백업 복원 완료', newTrip.name + ' 여행을 선택했어요.');
         };
@@ -5511,7 +5604,7 @@ function App() {
                   onCreateAiPlan={() => setShowPasteModal(true)}
                   onJoinTrip={session?.user?.id ? () => setTeamSource({ actor: session.user.id }) : openJoinTripModal}
                   session={session}
-                  onSignOut={() => supabase.auth.signOut({ scope: 'local' })}
+                  onSignOut={signOut}
                   onLogin={() => openAuthModal('login')}
                   deferredInstallPrompt={deferredInstallPrompt}
                   onInstallApp={installPwa}
@@ -5520,7 +5613,7 @@ function App() {
               {viewMode !== 'trips' && <div className="sidebar-auth-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 {session ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <button onClick={() => supabase.auth.signOut({ scope: 'local' })} style={{ background: '#f3f4f6', border: 'none', color: '#6b7280', fontWeight: '800', fontSize: '10px', cursor: 'pointer', padding: '8px 10px', borderRadius: '10px' }}>로그아웃</button>
+                    <button onClick={signOut} style={{ background: '#f3f4f6', border: 'none', color: '#6b7280', fontWeight: '800', fontSize: '10px', cursor: 'pointer', padding: '8px 10px', borderRadius: '10px' }}>로그아웃</button>
                   </div>
                 ) : (
                   <button onClick={() => openAuthModal('login')} style={{ background: 'white', border: '1px solid #e5e7eb', color: '#4b5563', padding: '8px 12px', borderRadius: '10px', fontWeight: '800', fontSize: '10px', cursor: 'pointer', boxShadow: '0 1px 2px rgba(0,0,0,0.05)', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -5670,7 +5763,11 @@ function App() {
                   <div style={{ padding: '60px 20px', border: '2px dashed #f3f4f6', borderRadius: '24px', textAlign: 'center' }}>
                     <Plane size={48} color="#e5e7eb" style={{ margin: '0 auto 16px auto' }} />
                     <p style={{ fontSize: '12px', color: '#9ca3af', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.1em', margin: 0 }}>아직 계획된 여행이 없습니다</p>
-                    <p style={{ fontSize: "12px", color: "#94a3b8", fontWeight: "600", margin: "8px 0 0" }}>새 여행을 만들고 장소를 검색해 일정에 추가해 보세요.</p>
+                    <p style={{ fontSize: "12px", color: "#64748b", fontWeight: "600", margin: "8px 0 0", lineHeight: 1.6 }}>
+                      {!actorID && !allowLegacyGuestStorage(localStorage)
+                        ? '계정 자료는 로그인 후 확인하세요. 누구의 것인지 확인할 수 없는 이전 자료는 이 기기에 그대로 두고 목록에서 숨겼습니다.'
+                        : '새 여행을 만들고 장소를 검색해 일정에 추가해 보세요.'}
+                    </p>
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -6618,7 +6715,7 @@ function App() {
                 <div className="mobile-more-list">
                   <AccountMoreActions
                     session={session}
-                    onSignOut={() => supabase.auth.signOut({ scope: 'local' })}
+                    onSignOut={signOut}
                     onLogin={() => openAuthModal('login')}
                     onDeleteAccount={requestAccountDeletion}
                   />
@@ -6859,10 +6956,10 @@ function App() {
             </div>
             <h2 id="account-delete-modal-title" style={{ margin: 0, color: '#0f172a', fontSize: '22px', fontWeight: '900', letterSpacing: '-0.04em' }}>계정을 영구 삭제할까요?</h2>
             <p style={{ margin: '10px 0 0', color: '#475569', fontSize: '12px', fontWeight: '700', lineHeight: 1.65 }}>
-              <strong>{session?.user?.email || '현재 로그인 계정'}</strong>의 인증 계정, 클라우드에 동기화된 여행 데이터와 이 계정에서 만든 공유 일정이 삭제됩니다.
+              <strong>{session?.user?.email || '현재 로그인 계정'}</strong>의 인증 계정, 클라우드에 동기화된 여행 데이터와 이 계정에서 만든 공유 일정과 공동 여행이 삭제됩니다. 이 기기에 저장한 해당 계정의 사진, 예약 파일과 미전송 변경도 삭제됩니다.
             </p>
             <div style={{ margin: '16px 0', padding: '13px 14px', borderRadius: '14px', backgroundColor: '#fff7ed', color: '#9a3412', fontSize: '11px', fontWeight: '800', lineHeight: 1.55 }}>
-              삭제한 클라우드 데이터는 복구할 수 없습니다. 이 기기의 로그인 없는 로컬 일정은 유지됩니다.
+              내가 만든 공동 여행에서 동행자가 서버에 저장한 개인 메모와 개인 지출은 각자의 ‘내 기록’ 여행으로 옮겨집니다. 아직 전송되지 않은 수정은 보관되지 않습니다. 삭제된 자료는 복구할 수 없으며 이 기기의 비로그인 여행은 유지됩니다.
             </div>
             <label htmlFor="account-delete-confirmation" style={{ display: 'flex', flexDirection: 'column', gap: '7px', color: '#475569', fontSize: '11px', fontWeight: '900' }}>
               계속하려면 아래에 <strong style={{ color: '#be123c' }}>삭제</strong>를 입력하세요.
